@@ -29,9 +29,7 @@ use wayland_protocols::{
     },
 };
 
-use crate::compositor::backend::Backend;
-
-const APP_ID: &str = "leahwall";
+use crate::compositor::{APP_ID, backend::Backend};
 
 fn premultiply(colour: Rgba<u8>) -> Rgba<u8> {
     let a = u16::from(colour.a);

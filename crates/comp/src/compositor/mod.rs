@@ -1,21 +1,26 @@
 mod backend;
+mod server;
 mod ui;
 
+use anyhow::Context as _;
 use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
 use rgb::Rgba;
-use tracing::debug;
+use smithay::reexports::wayland_server::Display;
+use tracing::{debug, info};
 
-use crate::{
-    compositor::{
-        backend::Backend,
-        ui::{Ui, UiEvent, create_bg_buffers},
-    },
-    config::ConfigEngine,
+use crate::compositor::{
+    backend::Backend,
+    server::Server,
+    ui::{Ui, UiEvent, create_bg_buffers},
 };
+use crate::config::ConfigEngine;
 
+pub const APP_ID: &str = "leahwall";
+
+/// connect to the host compositor, and run the nested compositor
 pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
-    let (mut backend, queue) = Backend::new()?;
+    let (backend, queue) = Backend::new()?;
     let qh = queue.handle();
 
     let (tree_buffer, background) = create_bg_buffers(
@@ -30,30 +35,40 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
         },
     )?;
 
-    let mut ui = Ui::new(&backend, &qh, tree_buffer, background);
+    let display: Display<Server> = Display::new()?;
+    let mut server = Server::new(backend, &display.handle());
+
+    let mut ui = Ui::new(&server.backend, &qh, tree_buffer, background);
     ui.show();
-    backend.ui = Some(ui);
+    server.set_ui(ui);
 
-    let mut event_loop: EventLoop<Backend> = EventLoop::try_new()?;
+    let mut event_loop: EventLoop<Server> = EventLoop::try_new()?;
+    let handle = event_loop.handle();
+
+    let socket_name = Server::init(display, &handle)?;
+    info!(name = %socket_name.to_string_lossy(), "listening for child clients");
+
     let signal = event_loop.get_signal();
-    WaylandSource::new(backend.connection.clone(), queue).insert(event_loop.handle())?;
 
-    event_loop.run(None, &mut backend, |backend| {
-        let Some(ui) = backend.ui.as_mut() else {
-            return;
-        };
+    handle
+        .insert_source(
+            WaylandSource::new(server.backend.connection.clone(), queue),
+            |(), queue, server| queue.dispatch_pending(&mut server.backend),
+        )
+        .context("failed to register the host connection source")?;
 
-        while let Some(event) = ui.events.pop_front() {
+    event_loop.run(None, &mut server, |server| {
+        for event in server.drain_ui_events() {
             match event {
                 UiEvent::Close => signal.stop(),
                 UiEvent::Resize => {
-                    debug!(phase = ?ui.phase, "ui resize");
+                    if let Some(phase) = server.ui_phase() {
+                        debug!(phase = ?phase, "ui resize");
+                    }
                 }
             }
         }
     })?;
-
-    event_loop.run(None, &mut backend, |_| {})?;
 
     Ok(())
 }
