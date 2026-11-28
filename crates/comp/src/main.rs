@@ -37,7 +37,7 @@ fn main() -> Result<(), anyhow::Error> {
 
     info!(tick = ?conf.tick());
 
-    // info!(config = ?conf);
+    compositor::run()?;
 
     Ok(())
 }
