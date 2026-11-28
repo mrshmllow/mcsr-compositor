@@ -33,11 +33,11 @@ fn main() -> Result<(), anyhow::Error> {
     info!(config_plugin = ?config_plugin);
     trace!(arguments = ?arguments);
 
-    let mut conf = ConfigEngine::new(config_plugin)?;
+    let mut config = ConfigEngine::new(config_plugin)?;
 
-    info!(tick = ?conf.tick());
+    info!(tick = ?config.tick());
 
-    compositor::run()?;
+    compositor::run(config)?;
 
     Ok(())
 }

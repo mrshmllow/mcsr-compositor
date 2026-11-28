@@ -122,6 +122,7 @@ name = "backend-kdl"
 version = "0.1.0"
 dependencies = [
  "kdl",
+ "serde",
  "wit-bindgen 0.63.0",
 ]
 

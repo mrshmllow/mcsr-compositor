@@ -8,11 +8,17 @@ wit_bindgen::generate!({
 struct Component;
 
 impl Guest for Component {
-    fn load(_source: _rt::String) -> ::core::result::Result<(), _rt::String> {
-        todo!();
+    fn init() -> ::core::result::Result<Initial, _rt::String> {
+        Ok(Initial {
+            background: (50, 168, 82, 255),
+        })
     }
 
-    fn tick() -> ::core::result::Result<(), _rt::String> {
+    fn keycode() -> ::core::result::Result<Option<u32>, _rt::String> {
+        todo!()
+    }
+
+    fn tick() -> ::core::result::Result<comp::config::types::Scene, _rt::String> {
         let lua = Lua::new();
         let globals = lua.globals();
 

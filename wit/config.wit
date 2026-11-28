@@ -1,8 +1,26 @@
 package comp:config@0.1.0;
 
-interface host {
-    set: func(key: string, value: value);
-    log: func(msg: string);
+interface types {
+    record mirror-dim {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32
+    }
+
+    record mirror {
+        src: mirror-dim,
+        dst: mirror-dim,
+    }
+
+    record scene {
+        mirrors: list<mirror>,
+    }
+
+    record initial {
+        // rgba
+        background: tuple<u8, u8, u8, u8>,
+    }
 
     variant value {
         str(string),
@@ -12,9 +30,19 @@ interface host {
     }
 }
 
+interface host {
+    use types.{value};
+
+    set: func(key: string, value: value);
+    log: func(msg: string);
+}
+
 world backend {
     import host;
+    use types.{scene};
+    use types.{initial};
 
-    export load: func(source: string) -> result<_, string>;
-    export tick: func() -> result<_, string>;
+    export init: func() -> result<initial, string>;
+    export keycode: func() -> result<option<u32>, string>;
+    export tick: func() -> result<scene, string>;
 }

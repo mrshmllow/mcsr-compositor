@@ -6,16 +6,20 @@ use std::sync::{Arc, Mutex};
 use calloop_wayland_source::WaylandSource;
 use tracing::debug;
 
-use crate::compositor::{
-    backend::Backend,
-    ui::{SharedUi, Ui, UiEvent},
+use crate::{
+    compositor::{
+        backend::Backend,
+        ui::{SharedUi, Ui, UiEvent},
+    },
+    config::ConfigEngine,
 };
 
-pub fn run() -> anyhow::Result<()> {
+pub fn run(config: ConfigEngine) -> anyhow::Result<()> {
     let (mut backend, queue) = Backend::new()?;
     let qh = queue.handle();
 
-    let (tree_buffer, background) = Ui::create_buffers(&backend, &qh)?;
+    let (tree_buffer, background) =
+        Ui::create_buffers(&backend, &qh, config.initial.background.into())?;
 
     let (events_tx, events_rx) = calloop::channel::channel::<UiEvent>();
 

@@ -18,8 +18,8 @@ wasmtime::component::bindgen!({
 pub struct ConfigEngine {
     _instance: Instance,
     store: Store<MyState>,
-
-    tick_func: TypedFunc<(), (Result<(), String>,)>,
+    pub(crate) initial: Initial,
+    tick_func: TypedFunc<(), (Result<Scene, String>,)>,
 }
 
 struct MyState {
@@ -90,19 +90,33 @@ impl ConfigEngine {
 
         let instance = linker.instantiate(&mut store, &component)?;
 
-        let tick_func: TypedFunc<(), (Result<(), String>,)> =
+        let tick_func: TypedFunc<(), (Result<comp::config::types::Scene, String>,)> =
             instance.get_typed_func(&mut store, "tick")?;
+
+        let init_func: TypedFunc<(), (Result<comp::config::types::Initial, String>,)> =
+            instance.get_typed_func(&mut store, "init")?;
+
+        let result = init_func
+            .call(&mut store, ())?
+            .0
+            .map_err(|err| anyhow::anyhow!("config init failed: {err}"))?;
+
+        info!(init_ret = ?result);
 
         Ok(Self {
             _instance: instance,
             store,
             tick_func,
+            initial: result,
         })
     }
 
     pub(crate) fn tick(
         &mut self,
-    ) -> Result<(std::result::Result<(), std::string::String>,), wasmtime::Error> {
+    ) -> Result<
+        (std::result::Result<comp::config::types::Scene, std::string::String>,),
+        wasmtime::Error,
+    > {
         self.tick_func.call(&mut self.store, ())
     }
 }

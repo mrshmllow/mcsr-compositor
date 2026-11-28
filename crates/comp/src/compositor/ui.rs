@@ -231,10 +231,11 @@ impl Ui {
     pub fn create_buffers(
         backend: &Backend,
         qh: &QueueHandle<Backend>,
+        bg_colour: [u8; 4],
     ) -> anyhow::Result<(BgBuffer, BgBuffer)> {
         let tree = colour_buffer_new(backend, qh, [0, 0, 0, 0])?;
 
-        let background = colour_buffer_new(backend, qh, DEFAULT_BACKGROUND)?;
+        let background = colour_buffer_new(backend, qh, bg_colour)?;
 
         Ok((tree, background))
     }
