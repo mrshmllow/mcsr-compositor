@@ -47,7 +47,7 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
             match event {
                 UiEvent::Close => signal.stop(),
                 UiEvent::Resize => {
-                    debug!(size = ?ui.size, "ui resize");
+                    debug!(phase = ?ui.phase, "ui resize");
                 }
             }
         }

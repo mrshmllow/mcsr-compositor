@@ -129,7 +129,7 @@ pub enum Phase {
     /// bufferless commit sent, waiting for the first configure
     Showing,
     /// window is visible
-    Mapped,
+    Mapped { size: Size },
 }
 
 #[derive(Debug)]
@@ -145,7 +145,6 @@ pub struct Ui {
     pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     // last acked size
-    pub size: Option<Size>,
     pub pending: Option<Size>,
 
     pub phase: Phase,
@@ -234,7 +233,6 @@ impl Ui {
             xdg_surface,
             xdg_toplevel,
             xdg_decoration,
-            size: None,
             phase: Phase::Created,
             pending: None,
             background,
@@ -257,12 +255,21 @@ impl Ui {
         self.root.surface.attach(Some(&self.background.0), 0, 0);
         self.root.surface.commit();
 
-        self.phase = Phase::Mapped;
+        self.phase = Phase::Mapped {
+            size: Size::default(),
+        };
     }
 
     fn on_toplevel_configure(&mut self, width: i32, height: i32, _states: &[u8]) {
         // 0 means "client decides": keep whatever we had
-        let base = self.pending.or(self.size).unwrap_or_default();
+        let base = self
+            .pending
+            .or(if let Phase::Mapped { size } = self.phase {
+                Some(size)
+            } else {
+                None
+            })
+            .unwrap_or_default();
 
         self.pending = Some(Size {
             width: if width > 0 { width } else { base.width },
@@ -271,7 +278,7 @@ impl Ui {
     }
 
     fn on_toplevel_close(&mut self) {
-        if self.phase != Phase::Mapped {
+        if !matches!(self.phase, Phase::Mapped { .. }) {
             warn!("received spurious xdg_toplevel.close from remote compositor");
             return;
         }
@@ -280,14 +287,23 @@ impl Ui {
     }
 
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
-        let size = self.pending.take().or(self.size).unwrap_or_default();
+        let size = self
+            .pending
+            .or(if let Phase::Mapped { size } = self.phase {
+                Some(size)
+            } else {
+                None
+            })
+            .unwrap_or_default();
 
         xdg_surface.set_window_geometry(0, 0, size.width, size.height);
         self.root.viewport.set_destination(size.width, size.height);
         xdg_surface.ack_configure(serial);
 
-        if self.size != Some(size) {
-            self.size = Some(size);
+        if let Phase::Mapped { size: mapped_size } = self.phase
+            && mapped_size != size
+        {
+            self.phase = Phase::Mapped { size };
             self.events.push_back(UiEvent::Resize);
         }
 
