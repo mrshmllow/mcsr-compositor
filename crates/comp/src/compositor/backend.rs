@@ -292,7 +292,7 @@ impl Backend {
 
         globals.contents().with_list(|list| {
             for global in list {
-                if global.interface == "wl_seat" {
+                if global.interface == WlSeat::interface().name {
                     backend.on_seat_global(global.name, global.version, &qh);
                 }
             }
