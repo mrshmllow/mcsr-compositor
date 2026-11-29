@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use tracing::{debug, error, info, warn};
+use tracing::{Level, debug, error, info, trace, warn};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{BindError, GlobalList, GlobalListContents, registry_queue_init},
@@ -11,7 +11,7 @@ use wayland_client::{
         wl_data_device::WlDataDevice,
         wl_data_device_manager::WlDataDeviceManager,
         wl_keyboard::WlKeyboard,
-        wl_pointer::WlPointer,
+        wl_pointer::{self, WlPointer},
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
         wl_shm::{self, WlShm},
@@ -37,7 +37,6 @@ use wayland_protocols::{
 };
 
 const USE_ALPHA_MODIFIER_VERSION: u32 = 1;
-const USE_COMPOSITOR_VERSION: u32 = 5;
 const USE_CURSOR_SHAPE_VERSION: u32 = 1;
 const USE_DATA_DEVICE_MANAGER_VERSION: u32 = 2;
 const USE_LINUX_DMABUF_VERSION: u32 = 4;
@@ -45,7 +44,6 @@ const USE_LINUX_DRM_SYNCOBJ_VERSION: u32 = 1;
 const USE_POINTER_CONSTRAINTS_VERSION: u32 = 1;
 const USE_RELATIVE_POINTER_MANAGER_VERSION: u32 = 1;
 const USE_SEAT_VERSION: u32 = 5;
-const USE_SHM_VERSION: u32 = 1;
 const USE_SINGLE_PIXEL_BUFFER_VERSION: u32 = 1;
 const USE_SUBCOMPOSITOR_VERSION: u32 = 1;
 const USE_TEARING_CONTROL_VERSION: u32 = 1;
@@ -108,6 +106,107 @@ pub struct Backend {
     pub connection: Connection,
 }
 
+trait Global: Proxy + 'static {
+    const MIN_VERSION: u32 = 1;
+}
+
+impl Global for WlShm {}
+impl Global for WlSeat {
+    const MIN_VERSION: u32 = wl_pointer::REQ_RELEASE_SINCE;
+}
+impl Global for WlCompositor {
+    // v4 is needed to forward wl_surface.damage_buffer to host surfaces
+    // wl_surface.offset, v5, is never sent.
+    const MIN_VERSION: u32 = 4;
+}
+impl Global for WlDataDeviceManager {
+    const MIN_VERSION: u32 = USE_DATA_DEVICE_MANAGER_VERSION;
+}
+impl Global for WlSubcompositor {
+    const MIN_VERSION: u32 = USE_SUBCOMPOSITOR_VERSION;
+}
+impl Global for WpViewporter {
+    const MIN_VERSION: u32 = USE_VIEWPORTER_VERSION;
+}
+impl Global for XdgWmBase {
+    const MIN_VERSION: u32 = USE_XDG_WM_BASE_VERSION;
+}
+impl Global for ZwpLinuxDmabufV1 {
+    const MIN_VERSION: u32 = USE_LINUX_DMABUF_VERSION;
+}
+impl Global for ZwpPointerConstraintsV1 {
+    const MIN_VERSION: u32 = USE_POINTER_CONSTRAINTS_VERSION;
+}
+impl Global for ZwpRelativePointerManagerV1 {
+    const MIN_VERSION: u32 = USE_RELATIVE_POINTER_MANAGER_VERSION;
+}
+impl Global for WpAlphaModifierV1 {
+    const MIN_VERSION: u32 = USE_ALPHA_MODIFIER_VERSION;
+}
+impl Global for WpCursorShapeManagerV1 {
+    const MIN_VERSION: u32 = USE_CURSOR_SHAPE_VERSION;
+}
+impl Global for WpLinuxDrmSyncobjManagerV1 {
+    const MIN_VERSION: u32 = USE_LINUX_DRM_SYNCOBJ_VERSION;
+}
+impl Global for WpSinglePixelBufferManagerV1 {
+    const MIN_VERSION: u32 = USE_SINGLE_PIXEL_BUFFER_VERSION;
+}
+impl Global for WpTearingControlManagerV1 {
+    const MIN_VERSION: u32 = USE_TEARING_CONTROL_VERSION;
+}
+impl Global for ZxdgDecorationManagerV1 {
+    const MIN_VERSION: u32 = USE_XDG_DECORATION_VERSION;
+}
+
+fn bind<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> Result<I, BindError>
+where
+    Backend: Dispatch<I, ()>,
+{
+    globals.bind(qh, I::MIN_VERSION..=I::interface().version, ())
+}
+
+fn bind_required<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<I>
+where
+    Backend: Dispatch<I, ()>,
+{
+    let name = I::interface().name;
+    bind(globals, qh).map_err(|err| match err {
+        BindError::NotPresent => {
+            anyhow::anyhow!("host compositor does not provide {name}")
+        }
+        BindError::UnsupportedVersion => {
+            let advertised = advertised_version(globals, name);
+            anyhow::anyhow!(
+                "host compositor provides outdated {name} ({advertised} < {})",
+                I::MIN_VERSION
+            )
+        }
+    })
+}
+
+fn bind_optional<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> Option<I>
+where
+    Backend: Dispatch<I, ()>,
+{
+    let name = I::interface().name;
+    match bind(globals, qh) {
+        Ok(global) => Some(global),
+        Err(BindError::NotPresent) => {
+            warn!("host compositor does not provide {name}");
+            None
+        }
+        Err(BindError::UnsupportedVersion) => {
+            let advertised = advertised_version(globals, name);
+            error!(
+                "host compositor provides outdated {name} ({advertised} < {})",
+                I::MIN_VERSION
+            );
+            None
+        }
+    }
+}
+
 fn advertised_version(globals: &GlobalList, interface: &'static str) -> u32 {
     globals.contents().with_list(|list| {
         list.iter()
@@ -116,76 +215,16 @@ fn advertised_version(globals: &GlobalList, interface: &'static str) -> u32 {
     })
 }
 
-fn log_outdated_warn(name: &'static str, advertised: u32, version: u32) {
-    warn!("host compositor provides outdated {name} ({advertised} < {version})");
-}
-
-fn log_outdated_info(name: &'static str, advertised: u32, version: u32) {
-    info!("host compositor provides outdated {name} ({advertised} < {version})");
-}
-
-fn bind_required<I, U>(
-    globals: &GlobalList,
-    qh: &QueueHandle<Backend>,
-    version: u32,
-    udata: U,
-) -> Result<I, BindError>
-where
-    I: Proxy + 'static,
-    Backend: Dispatch<I, U>,
-    U: Send + Sync + 'static,
-{
-    match globals.bind(qh, version..=version, udata) {
-        Ok(global) => Ok(global),
-        Err(err @ BindError::NotPresent) => Err(err),
-        Err(BindError::UnsupportedVersion) => {
-            let name = I::interface().name;
-            let advertised = advertised_version(globals, name);
-            error!("host compositor provides outdated {name} ({advertised} < {version})");
-            Err(BindError::UnsupportedVersion)
-        }
-    }
-}
-
-fn bind_optional<I, U>(
-    globals: &GlobalList,
-    qh: &QueueHandle<Backend>,
-    version: u32,
-    log_outdated: fn(&'static str, u32, u32),
-    udata: U,
-) -> Option<I>
-where
-    I: Proxy + 'static,
-    Backend: Dispatch<I, U>,
-    U: Send + Sync + 'static,
-{
-    match globals.bind(qh, version..=version, udata) {
-        Ok(global) => Some(global),
-        // C: the arm leaves the field null without logging.
-        Err(BindError::NotPresent) => None,
-        Err(BindError::UnsupportedVersion) => {
-            let name = I::interface().name;
-            let advertised = advertised_version(globals, name);
-            log_outdated(name, advertised, version);
-            None
-        }
-    }
-}
-
-fn require<I>(name: &str, global: Result<I, BindError>) -> anyhow::Result<I> {
-    global.map_err(|_| anyhow::anyhow!("host compositor does not provide {name}"))
-}
-
 struct StartupGlobals {
-    compositor: Result<WlCompositor, BindError>,
-    data_device_manager: Result<WlDataDeviceManager, BindError>,
-    linux_dmabuf: Result<ZwpLinuxDmabufV1, BindError>,
-    pointer_constraints: Result<ZwpPointerConstraintsV1, BindError>,
-    relative_pointer_manager: Result<ZwpRelativePointerManagerV1, BindError>,
-    shm: Result<WlShm, BindError>,
-    subcompositor: Result<WlSubcompositor, BindError>,
-    viewporter: Result<WpViewporter, BindError>,
-    xdg_wm_base: Result<XdgWmBase, BindError>,
+    compositor: anyhow::Result<WlCompositor>,
+    data_device_manager: anyhow::Result<WlDataDeviceManager>,
+    linux_dmabuf: anyhow::Result<ZwpLinuxDmabufV1>,
+    pointer_constraints: anyhow::Result<ZwpPointerConstraintsV1>,
+    relative_pointer_manager: anyhow::Result<ZwpRelativePointerManagerV1>,
+    shm: anyhow::Result<WlShm>,
+    subcompositor: anyhow::Result<WlSubcompositor>,
+    viewporter: anyhow::Result<WpViewporter>,
+    xdg_wm_base: anyhow::Result<XdgWmBase>,
 
     alpha_modifier: Option<WpAlphaModifierV1>,
     cursor_shape_manager: Option<WpCursorShapeManagerV1>,
@@ -197,62 +236,21 @@ struct StartupGlobals {
 
 fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Backend>) -> StartupGlobals {
     StartupGlobals {
-        alpha_modifier: bind_optional(
-            globals,
-            qh,
-            USE_ALPHA_MODIFIER_VERSION,
-            log_outdated_warn,
-            (),
-        ),
-        compositor: bind_required(globals, qh, USE_COMPOSITOR_VERSION, ()),
-        cursor_shape_manager: bind_optional(
-            globals,
-            qh,
-            USE_CURSOR_SHAPE_VERSION,
-            log_outdated_warn,
-            (),
-        ),
-        data_device_manager: bind_required(globals, qh, USE_DATA_DEVICE_MANAGER_VERSION, ()),
-        linux_dmabuf: bind_required(globals, qh, USE_LINUX_DMABUF_VERSION, ()),
-        linux_drm_syncobj_manager: bind_optional(
-            globals,
-            qh,
-            USE_LINUX_DRM_SYNCOBJ_VERSION,
-            log_outdated_warn,
-            (),
-        ),
-        pointer_constraints: bind_required(globals, qh, USE_POINTER_CONSTRAINTS_VERSION, ()),
-        relative_pointer_manager: bind_required(
-            globals,
-            qh,
-            USE_RELATIVE_POINTER_MANAGER_VERSION,
-            (),
-        ),
-        shm: bind_required(globals, qh, USE_SHM_VERSION, ()),
-        single_pixel_buffer_manager: bind_optional(
-            globals,
-            qh,
-            USE_SINGLE_PIXEL_BUFFER_VERSION,
-            log_outdated_info,
-            (),
-        ),
-        subcompositor: bind_required(globals, qh, USE_SUBCOMPOSITOR_VERSION, ()),
-        tearing_control: bind_optional(
-            globals,
-            qh,
-            USE_TEARING_CONTROL_VERSION,
-            log_outdated_warn,
-            (),
-        ),
-        viewporter: bind_required(globals, qh, USE_VIEWPORTER_VERSION, ()),
-        xdg_decoration_manager: bind_optional(
-            globals,
-            qh,
-            USE_XDG_DECORATION_VERSION,
-            log_outdated_warn,
-            (),
-        ),
-        xdg_wm_base: bind_required(globals, qh, USE_XDG_WM_BASE_VERSION, ()),
+        alpha_modifier: bind_optional::<WpAlphaModifierV1>(globals, qh),
+        compositor: bind_required::<WlCompositor>(globals, qh),
+        cursor_shape_manager: bind_optional::<WpCursorShapeManagerV1>(globals, qh),
+        data_device_manager: bind_required::<WlDataDeviceManager>(globals, qh),
+        linux_dmabuf: bind_required::<ZwpLinuxDmabufV1>(globals, qh),
+        linux_drm_syncobj_manager: bind_optional::<WpLinuxDrmSyncobjManagerV1>(globals, qh),
+        pointer_constraints: bind_required::<ZwpPointerConstraintsV1>(globals, qh),
+        relative_pointer_manager: bind_required::<ZwpRelativePointerManagerV1>(globals, qh),
+        shm: bind_required::<WlShm>(globals, qh),
+        single_pixel_buffer_manager: bind_optional::<WpSinglePixelBufferManagerV1>(globals, qh),
+        subcompositor: bind_required::<WlSubcompositor>(globals, qh),
+        tearing_control: bind_optional::<WpTearingControlManagerV1>(globals, qh),
+        viewporter: bind_required::<WpViewporter>(globals, qh),
+        xdg_decoration_manager: bind_optional::<ZxdgDecorationManagerV1>(globals, qh),
+        xdg_wm_base: bind_required::<XdgWmBase>(globals, qh),
     }
 }
 
@@ -266,37 +264,15 @@ impl Backend {
 
         let startup = bind_globals(&globals, &qh);
 
-        let compositor = require("wl_compositor", startup.compositor)?;
-        let data_device_manager = require("wl_data_device_manager", startup.data_device_manager)?;
-        let linux_dmabuf = require("zwp_linux_dmabuf", startup.linux_dmabuf)?;
-        let shm = require("wl_shm", startup.shm)?;
-        let subcompositor = require("wl_subcompositor", startup.subcompositor)?;
-        let viewporter = require("wp_viewporter", startup.viewporter)?;
-        let xdg_wm_base = require("xdg_wm_base", startup.xdg_wm_base)?;
-        let pointer_constraints = require("zwp_pointer_constraints", startup.pointer_constraints)?;
-        let relative_pointer_manager = require(
-            "zwp_relative_pointer_manager",
-            startup.relative_pointer_manager,
-        )?;
-
-        if startup.alpha_modifier.is_none() {
-            info!("host compositor does not provide wp_alpha_modifier");
-        }
-        if startup.cursor_shape_manager.is_none() {
-            warn!("host compositor does not provide wp_cursor_shape_manager");
-        }
-        if startup.linux_drm_syncobj_manager.is_none() {
-            info!("host compositor does not provide wp_linux_drm_syncobj_manager");
-        }
-        if startup.single_pixel_buffer_manager.is_none() {
-            info!("host compositor does not provide wp_single_pixel_buffer_manager");
-        }
-        if startup.tearing_control.is_none() {
-            info!("host compositor does not provide wp_tearing_control_manager");
-        }
-        if startup.xdg_decoration_manager.is_none() {
-            warn!("host compositor does not provide zxdg_decoration_manager");
-        }
+        let compositor = startup.compositor?;
+        let data_device_manager = startup.data_device_manager?;
+        let linux_dmabuf = startup.linux_dmabuf?;
+        let shm = startup.shm?;
+        let subcompositor = startup.subcompositor?;
+        let viewporter = startup.viewporter?;
+        let xdg_wm_base = startup.xdg_wm_base?;
+        let pointer_constraints = startup.pointer_constraints?;
+        let relative_pointer_manager = startup.relative_pointer_manager?;
 
         let mut backend = Self {
             seat: Seat::default(),
