@@ -50,7 +50,7 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
                     if !ui.mapped {
                         ui.finish_show();
                     }
-                    debug!(size = ?ui.dimensions, "ui resize");
+                    debug!(size = ?ui.size, "ui resize");
                 }
             }
         }

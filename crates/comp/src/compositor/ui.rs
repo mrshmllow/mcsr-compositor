@@ -2,7 +2,7 @@ use std::{collections::VecDeque, fs::File, io::Write, os::fd::AsFd};
 
 use rgb::{ColorComponentMap, Rgba};
 use rustix::fs::{MemfdFlags, memfd_create};
-use tracing::{debug, warn};
+use tracing::warn;
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
     protocol::{
@@ -29,9 +29,6 @@ use wayland_protocols::{
 };
 
 use crate::compositor::backend::Backend;
-
-const DEFAULT_WIDTH: i32 = 640;
-const DEFAULT_HEIGHT: i32 = 480;
 
 fn premultiply(colour: Rgba<u8>) -> Rgba<u8> {
     let a = u16::from(colour.a);
@@ -119,10 +116,10 @@ pub struct UiTree {
     pub subsurface: WlSubsurface,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq, Clone, Default, Copy)]
 pub struct Size {
-    width: i32,
-    height: i32,
+    width: i32 = 640,
+    height: i32 = 480,
 }
 
 #[derive(Debug)]
@@ -137,11 +134,11 @@ pub struct Ui {
     pub xdg_toplevel: XdgToplevel,
     pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
-    pub dimensions: Size,
-    pub render_dimensions: Size,
+    // last acked size
+    pub size: Option<Size>,
+    pub pending: Option<Size>,
 
     pub mapped: bool,
-    pub resize: bool,
 
     pub background: OwnedBuffer,
 
@@ -172,7 +169,6 @@ impl Ui {
         Ok((tree, background))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         backend: &Backend,
         qh: &QueueHandle<Backend>,
@@ -228,16 +224,9 @@ impl Ui {
             xdg_surface,
             xdg_toplevel,
             xdg_decoration,
-            dimensions: Size {
-                width: 0,
-                height: 0,
-            },
-            render_dimensions: Size {
-                width: 0,
-                height: 0,
-            },
+            size: None,
             mapped: false,
-            resize: false,
+            pending: None,
             background,
             events: VecDeque::new(),
         }
@@ -257,23 +246,14 @@ impl Ui {
         self.mapped = true;
     }
 
-    const fn on_toplevel_configure(&mut self, width: i32, height: i32, _states: &[u8]) {
-        if width > 0 {
-            self.dimensions.width = width;
-        } else if self.dimensions.width == 0 {
-            self.dimensions.width = DEFAULT_WIDTH;
-        }
+    fn on_toplevel_configure(&mut self, width: i32, height: i32, _states: &[u8]) {
+        // 0 means "client decides": keep whatever we had
+        let base = self.pending.or(self.size).unwrap_or_default();
 
-        if height > 0 {
-            self.dimensions.height = height;
-        } else if self.dimensions.height == 0 {
-            self.dimensions.height = DEFAULT_HEIGHT;
-        }
-
-        self.resize = true;
-
-        self.render_dimensions.width = self.dimensions.width;
-        self.render_dimensions.height = self.dimensions.height;
+        self.pending = Some(Size {
+            width: if width > 0 { width } else { base.width },
+            height: if height > 0 { height } else { base.height },
+        });
     }
 
     fn on_toplevel_close(&mut self) {
@@ -285,28 +265,18 @@ impl Ui {
         self.events.push_back(UiEvent::Close);
     }
 
-    fn on_xdg_surface_configure(
-        &mut self,
-        xdg_surface: &XdgSurface,
-        serial: u32,
-    ) -> Option<UiEvent> {
-        xdg_surface.set_window_geometry(0, 0, self.dimensions.width, self.dimensions.height);
-        self.root
-            .viewport
-            .set_destination(self.dimensions.width, self.dimensions.height);
+    fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
+        let size = self.pending.take().or(self.size).unwrap_or_default();
 
+        xdg_surface.set_window_geometry(0, 0, size.width, size.height);
+        self.root.viewport.set_destination(size.width, size.height);
         xdg_surface.ack_configure(serial);
-
-        let resized = std::mem::take(&mut self.resize);
-
-        if resized {
-            debug!(width = self.dimensions.width, "ui.width");
-            debug!(height = self.dimensions.height, "ui.height");
-        }
-
         self.root.surface.commit();
 
-        resized.then_some(UiEvent::Resize)
+        if self.size != Some(size) {
+            self.size = Some(size);
+            self.events.push_back(UiEvent::Resize);
+        }
     }
 }
 
@@ -339,10 +309,8 @@ impl Dispatch<XdgSurface, ()> for Backend {
     ) {
         let Some(ui) = state.ui.as_mut() else { return };
 
-        if let xdg_surface::Event::Configure { serial } = event
-            && let Some(event) = ui.on_xdg_surface_configure(xdg_surface, serial)
-        {
-            ui.events.push_back(event);
+        if let xdg_surface::Event::Configure { serial } = event {
+            ui.on_xdg_surface_configure(xdg_surface, serial);
         }
     }
 }

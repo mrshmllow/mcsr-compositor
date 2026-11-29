@@ -1,3 +1,5 @@
+#![feature(default_field_values)]
+
 use clap::Parser;
 use tracing::{info, trace};
 
