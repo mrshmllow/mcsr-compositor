@@ -177,8 +177,9 @@ where
         }
         BindError::UnsupportedVersion => {
             let advertised = advertised_version(globals, name);
+
             anyhow::anyhow!(
-                "host compositor provides outdated {name} ({advertised} < {})",
+                "host compositor provides outdated {name} ({advertised:?} < {})",
                 I::MIN_VERSION
             )
         }
@@ -199,7 +200,7 @@ where
         Err(BindError::UnsupportedVersion) => {
             let advertised = advertised_version(globals, name);
             error!(
-                "host compositor provides outdated {name} ({advertised} < {})",
+                "host compositor provides outdated {name} ({advertised:?} < {})",
                 I::MIN_VERSION
             );
             None
@@ -207,11 +208,11 @@ where
     }
 }
 
-fn advertised_version(globals: &GlobalList, interface: &'static str) -> u32 {
+fn advertised_version(globals: &GlobalList, interface: &'static str) -> Option<u32> {
     globals.contents().with_list(|list| {
         list.iter()
             .find(|global| global.interface == interface)
-            .map_or(0, |global| global.version)
+            .map(|global| global.version)
     })
 }
 
