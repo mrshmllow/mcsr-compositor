@@ -308,14 +308,17 @@ impl Backend {
 
     fn on_seat_global(&mut self, name: u32, version: u32, qh: &QueueHandle<Self>) {
         if version < USE_SEAT_VERSION {
-            error!("host compositor provides outdated wl_seat ({version} < {USE_SEAT_VERSION})");
+            error!(
+                "host compositor provides outdated {} ({version} < {USE_SEAT_VERSION})",
+                WlSeat::interface().name
+            );
             return;
         }
 
         if self.seat.names.is_empty() {
             self.seat.remote = Some(self.registry.bind(name, USE_SEAT_VERSION, qh, ()));
         } else {
-            info!("received duplicate wl_seat");
+            info!("received duplicate {}", WlSeat::interface().name);
         }
 
         self.seat.names.push(name);
