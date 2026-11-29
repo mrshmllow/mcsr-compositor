@@ -31,6 +31,8 @@ use wayland_protocols::{
 
 use crate::compositor::backend::Backend;
 
+const APP_ID: &str = "leahwall";
+
 fn premultiply(colour: Rgba<u8>) -> Rgba<u8> {
     let a = u16::from(colour.a);
 
@@ -200,8 +202,8 @@ impl Ui {
         let xdg_surface = backend.xdg_wm_base.get_xdg_surface(&root_surface, qh, ());
         let xdg_toplevel = xdg_surface.get_toplevel(qh, ());
 
-        xdg_toplevel.set_title("leahwall".to_owned());
-        xdg_toplevel.set_app_id("leahwall".to_owned());
+        xdg_toplevel.set_title(APP_ID.to_string());
+        xdg_toplevel.set_app_id(APP_ID.to_string());
 
         let xdg_decoration = backend.xdg_decoration_manager.as_ref().map(|manager| {
             let decoration = manager.get_toplevel_decoration(&xdg_toplevel, qh, ());
