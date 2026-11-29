@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use tracing::{Level, debug, error, info, trace, warn};
+use tracing::{debug, error, info, warn};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{BindError, GlobalList, GlobalListContents, registry_queue_init},
@@ -216,15 +216,15 @@ fn advertised_version(globals: &GlobalList, interface: &'static str) -> u32 {
 }
 
 struct StartupGlobals {
-    compositor: anyhow::Result<WlCompositor>,
-    data_device_manager: anyhow::Result<WlDataDeviceManager>,
-    linux_dmabuf: anyhow::Result<ZwpLinuxDmabufV1>,
-    pointer_constraints: anyhow::Result<ZwpPointerConstraintsV1>,
-    relative_pointer_manager: anyhow::Result<ZwpRelativePointerManagerV1>,
-    shm: anyhow::Result<WlShm>,
-    subcompositor: anyhow::Result<WlSubcompositor>,
-    viewporter: anyhow::Result<WpViewporter>,
-    xdg_wm_base: anyhow::Result<XdgWmBase>,
+    compositor: WlCompositor,
+    data_device_manager: WlDataDeviceManager,
+    linux_dmabuf: ZwpLinuxDmabufV1,
+    pointer_constraints: ZwpPointerConstraintsV1,
+    relative_pointer_manager: ZwpRelativePointerManagerV1,
+    shm: WlShm,
+    subcompositor: WlSubcompositor,
+    viewporter: WpViewporter,
+    xdg_wm_base: XdgWmBase,
 
     alpha_modifier: Option<WpAlphaModifierV1>,
     cursor_shape_manager: Option<WpCursorShapeManagerV1>,
@@ -234,24 +234,24 @@ struct StartupGlobals {
     xdg_decoration_manager: Option<ZxdgDecorationManagerV1>,
 }
 
-fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Backend>) -> StartupGlobals {
-    StartupGlobals {
+fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<StartupGlobals> {
+    Ok(StartupGlobals {
         alpha_modifier: bind_optional::<WpAlphaModifierV1>(globals, qh),
-        compositor: bind_required::<WlCompositor>(globals, qh),
+        compositor: bind_required::<WlCompositor>(globals, qh)?,
         cursor_shape_manager: bind_optional::<WpCursorShapeManagerV1>(globals, qh),
-        data_device_manager: bind_required::<WlDataDeviceManager>(globals, qh),
-        linux_dmabuf: bind_required::<ZwpLinuxDmabufV1>(globals, qh),
+        data_device_manager: bind_required::<WlDataDeviceManager>(globals, qh)?,
+        linux_dmabuf: bind_required::<ZwpLinuxDmabufV1>(globals, qh)?,
         linux_drm_syncobj_manager: bind_optional::<WpLinuxDrmSyncobjManagerV1>(globals, qh),
-        pointer_constraints: bind_required::<ZwpPointerConstraintsV1>(globals, qh),
-        relative_pointer_manager: bind_required::<ZwpRelativePointerManagerV1>(globals, qh),
-        shm: bind_required::<WlShm>(globals, qh),
+        pointer_constraints: bind_required::<ZwpPointerConstraintsV1>(globals, qh)?,
+        relative_pointer_manager: bind_required::<ZwpRelativePointerManagerV1>(globals, qh)?,
+        shm: bind_required::<WlShm>(globals, qh)?,
         single_pixel_buffer_manager: bind_optional::<WpSinglePixelBufferManagerV1>(globals, qh),
-        subcompositor: bind_required::<WlSubcompositor>(globals, qh),
+        subcompositor: bind_required::<WlSubcompositor>(globals, qh)?,
         tearing_control: bind_optional::<WpTearingControlManagerV1>(globals, qh),
-        viewporter: bind_required::<WpViewporter>(globals, qh),
+        viewporter: bind_required::<WpViewporter>(globals, qh)?,
         xdg_decoration_manager: bind_optional::<ZxdgDecorationManagerV1>(globals, qh),
-        xdg_wm_base: bind_required::<XdgWmBase>(globals, qh),
-    }
+        xdg_wm_base: bind_required::<XdgWmBase>(globals, qh)?,
+    })
 }
 
 impl Backend {
@@ -262,31 +262,21 @@ impl Backend {
         let (globals, mut queue) = registry_queue_init::<Self>(&conn)?;
         let qh = queue.handle();
 
-        let startup = bind_globals(&globals, &qh);
-
-        let compositor = startup.compositor?;
-        let data_device_manager = startup.data_device_manager?;
-        let linux_dmabuf = startup.linux_dmabuf?;
-        let shm = startup.shm?;
-        let subcompositor = startup.subcompositor?;
-        let viewporter = startup.viewporter?;
-        let xdg_wm_base = startup.xdg_wm_base?;
-        let pointer_constraints = startup.pointer_constraints?;
-        let relative_pointer_manager = startup.relative_pointer_manager?;
+        let startup = bind_globals(&globals, &qh)?;
 
         let mut backend = Self {
             seat: Seat::default(),
             shm_formats: Vec::new(),
 
-            compositor,
-            data_device_manager,
-            linux_dmabuf,
-            pointer_constraints,
-            relative_pointer_manager,
-            shm,
-            subcompositor,
-            viewporter,
-            xdg_wm_base,
+            compositor: startup.compositor,
+            data_device_manager: startup.data_device_manager,
+            linux_dmabuf: startup.linux_dmabuf,
+            pointer_constraints: startup.pointer_constraints,
+            relative_pointer_manager: startup.relative_pointer_manager,
+            shm: startup.shm,
+            subcompositor: startup.subcompositor,
+            viewporter: startup.viewporter,
+            xdg_wm_base: startup.xdg_wm_base,
 
             alpha_modifier: startup.alpha_modifier,
             cursor_shape_manager: startup.cursor_shape_manager,
