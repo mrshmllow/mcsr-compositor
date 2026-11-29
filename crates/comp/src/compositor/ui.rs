@@ -43,8 +43,6 @@ use crate::compositor::backend::Backend;
 const DEFAULT_WIDTH: i32 = 640;
 const DEFAULT_HEIGHT: i32 = 480;
 
-const DEFAULT_BACKGROUND: [u8; 4] = [223, 20, 219, 255];
-
 fn colour_mult(colour: u8) -> u32 {
     u32::try_from((u64::from(colour) * u64::from(u32::MAX)) / u64::from(u8::MAX))
         .expect("at most u32::MAX by construction")

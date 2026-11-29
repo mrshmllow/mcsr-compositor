@@ -49,13 +49,13 @@ impl Guest for Component {
     fn init() -> ::core::result::Result<Initial, _rt::String> {
         let config_path = get_config_path();
 
-        let config: Config = if !config_path.exists() {
-            write_default_kdl()?
-        } else {
+        let config: Config = if config_path.exists() {
             let string = fs::read_to_string(&config_path)
                 .map_err(|err| format!("could not read config.kdl: {err}"))?;
 
             kdl::de::from_str(&string).map_err(|err| format!("could not parse kdl: {err}"))?
+        } else {
+            write_default_kdl()?
         };
 
         let Background::Colour(r, g, b, a) = config.background;

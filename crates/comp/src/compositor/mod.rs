@@ -14,7 +14,7 @@ use crate::{
     config::ConfigEngine,
 };
 
-pub fn run(config: ConfigEngine) -> anyhow::Result<()> {
+pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
     let (mut backend, queue) = Backend::new()?;
     let qh = queue.handle();
 
