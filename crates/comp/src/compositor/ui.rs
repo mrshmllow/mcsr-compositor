@@ -45,7 +45,7 @@ fn widen_colour(colour: Rgba<u8>) -> Rgba<u32> {
 }
 
 fn colour_buffer_new(
-    single_pixel_buffer_manager: &Option<WpSinglePixelBufferManagerV1>,
+    single_pixel_buffer_manager: Option<&WpSinglePixelBufferManagerV1>,
     shm: &WlShm,
     qh: &QueueHandle<Backend>,
     colour: Rgba<u8>,
@@ -146,7 +146,7 @@ pub struct Ui {
 }
 
 pub fn create_bg_buffers(
-    single_pixel_buffer_manager: &Option<WpSinglePixelBufferManagerV1>,
+    single_pixel_buffer_manager: Option<&WpSinglePixelBufferManagerV1>,
     shm: &WlShm,
     qh: &QueueHandle<Backend>,
     bg_colour: Rgba<u8>,

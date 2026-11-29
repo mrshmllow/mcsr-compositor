@@ -37,7 +37,7 @@ pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
     let qh = queue.handle();
 
     let (tree_buffer, background) = create_bg_buffers(
-        &backend.single_pixel_buffer_manager,
+        backend.single_pixel_buffer_manager.as_ref(),
         &backend.shm,
         &qh,
         Rgba {
