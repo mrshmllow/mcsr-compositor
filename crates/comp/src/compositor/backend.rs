@@ -2,10 +2,10 @@
 
 use std::collections::VecDeque;
 
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
-    globals::{BindError, GlobalList, GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_compositor::WlCompositor,
         wl_data_device::WlDataDevice,
@@ -36,21 +36,6 @@ use wayland_protocols::{
     },
 };
 
-const USE_ALPHA_MODIFIER_VERSION: u32 = 1;
-const USE_CURSOR_SHAPE_VERSION: u32 = 1;
-const USE_DATA_DEVICE_MANAGER_VERSION: u32 = 2;
-const USE_LINUX_DMABUF_VERSION: u32 = 4;
-const USE_LINUX_DRM_SYNCOBJ_VERSION: u32 = 1;
-const USE_POINTER_CONSTRAINTS_VERSION: u32 = 1;
-const USE_RELATIVE_POINTER_MANAGER_VERSION: u32 = 1;
-const USE_SEAT_VERSION: u32 = 5;
-const USE_SINGLE_PIXEL_BUFFER_VERSION: u32 = 1;
-const USE_SUBCOMPOSITOR_VERSION: u32 = 1;
-const USE_TEARING_CONTROL_VERSION: u32 = 1;
-const USE_VIEWPORTER_VERSION: u32 = 1;
-const USE_XDG_DECORATION_VERSION: u32 = 1;
-const USE_XDG_WM_BASE_VERSION: u32 = 1;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendEvent {
     SeatDataDevice,
@@ -59,10 +44,15 @@ pub enum BackendEvent {
     ShmFormat(WEnum<wl_shm::Format>),
 }
 
+#[derive(Debug)]
+pub struct SeatGlobal {
+    name: u32,
+    proxy: WlSeat,
+}
+
 #[derive(Debug, Default)]
 pub struct Seat {
-    pub names: Vec<u32>,
-    pub remote: Option<WlSeat>,
+    pub remote: Option<SeatGlobal>,
     pub caps: u32,
 
     #[allow(dead_code)] // populated by a future translation of server.c
@@ -120,100 +110,34 @@ impl Global for WlCompositor {
     const MIN_VERSION: u32 = 4;
 }
 impl Global for WlDataDeviceManager {
-    const MIN_VERSION: u32 = USE_DATA_DEVICE_MANAGER_VERSION;
-}
-impl Global for WlSubcompositor {
-    const MIN_VERSION: u32 = USE_SUBCOMPOSITOR_VERSION;
-}
-impl Global for WpViewporter {
-    const MIN_VERSION: u32 = USE_VIEWPORTER_VERSION;
-}
-impl Global for XdgWmBase {
-    const MIN_VERSION: u32 = USE_XDG_WM_BASE_VERSION;
+    // todo: comment why 2 is needed
+    const MIN_VERSION: u32 = 2;
 }
 impl Global for ZwpLinuxDmabufV1 {
-    const MIN_VERSION: u32 = USE_LINUX_DMABUF_VERSION;
+    // todo: comment why 4 is needed
+    const MIN_VERSION: u32 = 4;
 }
-impl Global for ZwpPointerConstraintsV1 {
-    const MIN_VERSION: u32 = USE_POINTER_CONSTRAINTS_VERSION;
-}
-impl Global for ZwpRelativePointerManagerV1 {
-    const MIN_VERSION: u32 = USE_RELATIVE_POINTER_MANAGER_VERSION;
-}
-impl Global for WpAlphaModifierV1 {
-    const MIN_VERSION: u32 = USE_ALPHA_MODIFIER_VERSION;
-}
-impl Global for WpCursorShapeManagerV1 {
-    const MIN_VERSION: u32 = USE_CURSOR_SHAPE_VERSION;
-}
-impl Global for WpLinuxDrmSyncobjManagerV1 {
-    const MIN_VERSION: u32 = USE_LINUX_DRM_SYNCOBJ_VERSION;
-}
-impl Global for WpSinglePixelBufferManagerV1 {
-    const MIN_VERSION: u32 = USE_SINGLE_PIXEL_BUFFER_VERSION;
-}
-impl Global for WpTearingControlManagerV1 {
-    const MIN_VERSION: u32 = USE_TEARING_CONTROL_VERSION;
-}
-impl Global for ZxdgDecorationManagerV1 {
-    const MIN_VERSION: u32 = USE_XDG_DECORATION_VERSION;
-}
+impl Global for WlSubcompositor {}
+impl Global for WpViewporter {}
+impl Global for XdgWmBase {}
+impl Global for ZwpPointerConstraintsV1 {}
+impl Global for ZwpRelativePointerManagerV1 {}
+impl Global for WpAlphaModifierV1 {}
+impl Global for WpCursorShapeManagerV1 {}
+impl Global for WpLinuxDrmSyncobjManagerV1 {}
+impl Global for WpSinglePixelBufferManagerV1 {}
+impl Global for WpTearingControlManagerV1 {}
+impl Global for ZxdgDecorationManagerV1 {}
 
-fn bind<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> Result<I, BindError>
+fn bind<I>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<I>
 where
-    Backend: Dispatch<I, ()>,
-{
-    globals.bind(qh, I::MIN_VERSION..=I::interface().version, ())
-}
-
-fn bind_required<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<I>
-where
+    I: Proxy + 'static + Global,
     Backend: Dispatch<I, ()>,
 {
     let name = I::interface().name;
-    bind(globals, qh).map_err(|err| match err {
-        BindError::NotPresent => {
-            anyhow::anyhow!("host compositor does not provide {name}")
-        }
-        BindError::UnsupportedVersion => {
-            let advertised = advertised_version(globals, name);
-
-            anyhow::anyhow!(
-                "host compositor provides outdated {name} ({advertised:?} < {})",
-                I::MIN_VERSION
-            )
-        }
-    })
-}
-
-fn bind_optional<I: Global>(globals: &GlobalList, qh: &QueueHandle<Backend>) -> Option<I>
-where
-    Backend: Dispatch<I, ()>,
-{
-    let name = I::interface().name;
-    match bind(globals, qh) {
-        Ok(global) => Some(global),
-        Err(BindError::NotPresent) => {
-            warn!("host compositor does not provide {name}");
-            None
-        }
-        Err(BindError::UnsupportedVersion) => {
-            let advertised = advertised_version(globals, name);
-            error!(
-                "host compositor provides outdated {name} ({advertised:?} < {})",
-                I::MIN_VERSION
-            );
-            None
-        }
-    }
-}
-
-fn advertised_version(globals: &GlobalList, interface: &'static str) -> Option<u32> {
-    globals.contents().with_list(|list| {
-        list.iter()
-            .find(|global| global.interface == interface)
-            .map(|global| global.version)
-    })
+    globals
+        .bind(qh, I::MIN_VERSION..=I::interface().version, ())
+        .map_err(|e| anyhow::anyhow!("host compositor: {name} (need v{}+): {e}", I::MIN_VERSION))
 }
 
 struct StartupGlobals {
@@ -237,21 +161,21 @@ struct StartupGlobals {
 
 fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<StartupGlobals> {
     Ok(StartupGlobals {
-        alpha_modifier: bind_optional::<WpAlphaModifierV1>(globals, qh),
-        compositor: bind_required::<WlCompositor>(globals, qh)?,
-        cursor_shape_manager: bind_optional::<WpCursorShapeManagerV1>(globals, qh),
-        data_device_manager: bind_required::<WlDataDeviceManager>(globals, qh)?,
-        linux_dmabuf: bind_required::<ZwpLinuxDmabufV1>(globals, qh)?,
-        linux_drm_syncobj_manager: bind_optional::<WpLinuxDrmSyncobjManagerV1>(globals, qh),
-        pointer_constraints: bind_required::<ZwpPointerConstraintsV1>(globals, qh)?,
-        relative_pointer_manager: bind_required::<ZwpRelativePointerManagerV1>(globals, qh)?,
-        shm: bind_required::<WlShm>(globals, qh)?,
-        single_pixel_buffer_manager: bind_optional::<WpSinglePixelBufferManagerV1>(globals, qh),
-        subcompositor: bind_required::<WlSubcompositor>(globals, qh)?,
-        tearing_control: bind_optional::<WpTearingControlManagerV1>(globals, qh),
-        viewporter: bind_required::<WpViewporter>(globals, qh)?,
-        xdg_decoration_manager: bind_optional::<ZxdgDecorationManagerV1>(globals, qh),
-        xdg_wm_base: bind_required::<XdgWmBase>(globals, qh)?,
+        alpha_modifier: bind::<WpAlphaModifierV1>(globals, qh).ok(),
+        compositor: bind::<WlCompositor>(globals, qh)?,
+        cursor_shape_manager: bind::<WpCursorShapeManagerV1>(globals, qh).ok(),
+        data_device_manager: bind::<WlDataDeviceManager>(globals, qh)?,
+        linux_dmabuf: bind::<ZwpLinuxDmabufV1>(globals, qh)?,
+        linux_drm_syncobj_manager: bind::<WpLinuxDrmSyncobjManagerV1>(globals, qh).ok(),
+        pointer_constraints: bind::<ZwpPointerConstraintsV1>(globals, qh)?,
+        relative_pointer_manager: bind::<ZwpRelativePointerManagerV1>(globals, qh)?,
+        shm: bind::<WlShm>(globals, qh)?,
+        single_pixel_buffer_manager: bind::<WpSinglePixelBufferManagerV1>(globals, qh).ok(),
+        subcompositor: bind::<WlSubcompositor>(globals, qh)?,
+        tearing_control: bind::<WpTearingControlManagerV1>(globals, qh).ok(),
+        viewporter: bind::<WpViewporter>(globals, qh)?,
+        xdg_decoration_manager: bind::<ZxdgDecorationManagerV1>(globals, qh).ok(),
+        xdg_wm_base: bind::<XdgWmBase>(globals, qh)?,
     })
 }
 
@@ -307,21 +231,26 @@ impl Backend {
     }
 
     fn on_seat_global(&mut self, name: u32, version: u32, qh: &QueueHandle<Self>) {
-        if version < USE_SEAT_VERSION {
-            error!(
-                "host compositor provides outdated {} ({version} < {USE_SEAT_VERSION})",
-                WlSeat::interface().name
-            );
+        let interface = WlSeat::interface();
+
+        // todo: what version?
+        // if version < WlSeat::MIN_VERSION {
+        //     error!(
+        //         "host compositor provides outdated {} ({version} < {MIN_SEAT_VERSION})",
+        //         interface.name
+        //     );
+        //     return;
+        // }
+
+        if self.seat.remote.is_some() {
+            info!("ignoring additional {} (global {name})", interface.name);
             return;
         }
 
-        if self.seat.names.is_empty() {
-            self.seat.remote = Some(self.registry.bind(name, USE_SEAT_VERSION, qh, ()));
-        } else {
-            info!("received duplicate {}", WlSeat::interface().name);
-        }
-
-        self.seat.names.push(name);
+        let proxy = self
+            .registry
+            .bind(name, version.min(interface.version), qh, ());
+        self.seat.remote = Some(SeatGlobal { name, proxy });
         self.events.push_back(BackendEvent::SeatDataDevice);
     }
 }
