@@ -127,8 +127,6 @@ pub enum Phase {
 
 #[derive(Debug)]
 pub struct Ui {
-    pub empty_region: WlRegion,
-
     pub root: UiRoot,
     #[allow(dead_code)]
     pub tree: UiTree,
@@ -212,7 +210,6 @@ impl Ui {
         });
 
         Self {
-            empty_region,
             root: UiRoot {
                 surface: root_surface,
                 viewport: root_viewport,
