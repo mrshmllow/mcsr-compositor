@@ -229,7 +229,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Backend {
             version,
         } = event
         {
-            if interface == "wl_seat" {
+            if interface == WlSeat::interface().name {
                 state.on_seat_global(name, version, qh);
             } else {
                 debug!("ignoring global {interface} (v{version})");
