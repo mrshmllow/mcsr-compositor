@@ -1,17 +1,13 @@
 use std::{
-    ffi::c_void,
-    ops::{Deref, DerefMut},
-    os::fd::{AsFd, OwnedFd},
-    ptr, slice,
+    fs::File,
+    io::Write,
+    os::fd::AsFd,
     sync::{Arc, Mutex, Weak},
 };
 
-use anyhow::Context;
 use calloop::channel::Sender;
-use rustix::{
-    fs::{MemfdFlags, ftruncate, memfd_create},
-    mm::{MapFlags, ProtFlags, mmap, munmap},
-};
+use rgb::{ColorComponentMap, Rgba};
+use rustix::fs::{MemfdFlags, memfd_create};
 use tracing::{debug, warn};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
@@ -43,130 +39,69 @@ use crate::compositor::backend::Backend;
 const DEFAULT_WIDTH: i32 = 640;
 const DEFAULT_HEIGHT: i32 = 480;
 
-fn colour_mult(colour: u8) -> u32 {
-    u32::try_from((u64::from(colour) * u64::from(u32::MAX)) / u64::from(u8::MAX))
-        .expect("at most u32::MAX by construction")
+fn premultiply(colour: Rgba<u8>) -> Rgba<u8> {
+    let a = u16::from(colour.a);
+
+    colour.map_colors(|c| u8::try_from(u16::from(c) * a / 255).expect("at most u8::MAX"))
 }
 
-fn colour_blend(colour: u8, alpha: u8) -> u32 {
-    let blended = (u32::from(colour) * u32::from(alpha)) / u32::from(u8::MAX);
-    colour_mult(u8::try_from(blended).expect("at most u8::MAX by construction"))
-}
-
-fn premultiply(channel: u8, alpha: u8) -> u8 {
-    u8::try_from((u32::from(channel) * u32::from(alpha)) / u32::from(u8::MAX))
-        .expect("at most u8::MAX by construction")
-}
-
-#[derive(Debug)]
-pub struct BgBuffer {
-    #[allow(dead_code)]
-    fd: Option<OwnedFd>,
-    buffer: WlBuffer,
-}
-
-struct ShmMap {
-    ptr: *mut c_void,
-    len: usize,
-}
-
-impl Deref for ShmMap {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        unsafe { slice::from_raw_parts(self.ptr.cast(), self.len) }
-    }
-}
-
-impl DerefMut for ShmMap {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        unsafe { slice::from_raw_parts_mut(self.ptr.cast(), self.len) }
-    }
-}
-
-impl Drop for ShmMap {
-    fn drop(&mut self) {
-        let _ = unsafe { munmap(self.ptr, self.len) };
-    }
-}
-
-fn bg_buffer_alloc(size: usize) -> anyhow::Result<(OwnedFd, ShmMap)> {
-    let fd = memfd_create("leahwall-shm", MemfdFlags::CLOEXEC)
-        .context("failed to create memfd for background buffer")?;
-    ftruncate(&fd, size as u64).context("failed to truncate memfd for background buffer")?;
-
-    let ptr = unsafe {
-        mmap(
-            ptr::null_mut(),
-            size,
-            ProtFlags::WRITE,
-            MapFlags::SHARED,
-            &fd,
-            0,
-        )
-    }
-    .context("failed to mmap memfd for background buffer")?;
-
-    Ok((fd, ShmMap { ptr, len: size }))
-}
-
-fn bg_buffer_create(
-    shm: &WlShm,
-    qh: &QueueHandle<Backend>,
-    fd: &OwnedFd,
-    width: i32,
-    height: i32,
-) -> WlBuffer {
-    let size = width
-        .checked_mul(height)
-        .and_then(|size| size.checked_mul(4))
-        .expect("buffer size fits in an i32");
-
-    let pool = shm.create_pool(fd.as_fd(), size, qh, ());
-
-    pool.create_buffer(
-        0,
-        width,
-        height,
-        width * 4,
-        wl_shm::Format::Argb8888,
-        qh,
-        (),
-    )
+// replicate u8 across u32
+fn widen_colour(colour: Rgba<u8>) -> Rgba<u32> {
+    colour
+        .map_colors(|x| u32::from(x) * 0x0101_0101)
+        .map_alpha(|a| u32::from(a) * 0x0101_0101)
 }
 
 fn colour_buffer_new(
     backend: &Backend,
+    shm: &WlShm,
     qh: &QueueHandle<Backend>,
-    colour: [u8; 4],
-) -> anyhow::Result<BgBuffer> {
+    colour: Rgba<u8>,
+) -> anyhow::Result<OwnedBuffer> {
     if let Some(manager) = backend.single_pixel_buffer_manager.as_ref() {
+        let premultiplied = widen_colour(premultiply(colour));
+
         let buffer = manager.create_u32_rgba_buffer(
-            colour_blend(colour[0], colour[3]),
-            colour_blend(colour[1], colour[3]),
-            colour_blend(colour[2], colour[3]),
-            colour_mult(colour[3]),
+            premultiplied.r,
+            premultiplied.g,
+            premultiplied.b,
+            premultiplied.a,
             qh,
             (),
         );
 
-        return Ok(BgBuffer { fd: None, buffer });
+        return Ok(OwnedBuffer(buffer));
     }
 
-    let (fd, mut buf) = bg_buffer_alloc(4)?;
+    let premultiplied = premultiply(colour);
 
-    buf[0] = premultiply(colour[2], colour[3]);
-    buf[1] = premultiply(colour[1], colour[3]);
-    buf[2] = premultiply(colour[0], colour[3]);
-    buf[3] = colour[3];
+    let fd = memfd_create("leahwall-shm", MemfdFlags::CLOEXEC)?;
+    let mut file = File::from(fd);
+    // Argb8888 is a little-endian 0xAARRGGBB word
+    file.write_all(
+        &u32::from_be_bytes([
+            premultiplied.a,
+            premultiplied.r,
+            premultiplied.g,
+            premultiplied.b,
+        ])
+        .to_le_bytes(),
+    )?;
 
-    drop(buf);
+    let pool = shm.create_pool(file.as_fd(), 4, qh, ());
+    let buffer = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, qh, ());
+    pool.destroy();
 
-    let buffer = bg_buffer_create(&backend.shm, qh, &fd, 1, 1);
-    Ok(BgBuffer {
-        fd: Some(fd),
-        buffer,
-    })
+    Ok(OwnedBuffer(buffer))
+}
+
+#[derive(Debug)]
+pub struct OwnedBuffer(WlBuffer);
+
+impl Drop for OwnedBuffer {
+    fn drop(&mut self) {
+        self.0.destroy();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,7 +124,7 @@ pub struct UiRoot {
 #[derive(Debug)]
 #[allow(dead_code)]
 pub struct UiTree {
-    pub buffer: BgBuffer,
+    pub buffer: OwnedBuffer,
     pub surface: WlSurface,
     pub subsurface: WlSubsurface,
 }
@@ -220,7 +155,7 @@ pub struct Ui {
     pub resize: bool,
     pub fullscreen: bool,
 
-    pub background: BgBuffer,
+    pub background: OwnedBuffer,
 
     pub events: Sender<UiEvent>,
 }
@@ -228,12 +163,23 @@ pub struct Ui {
 impl Ui {
     pub fn create_buffers(
         backend: &Backend,
+        shm: &WlShm,
         qh: &QueueHandle<Backend>,
-        bg_colour: [u8; 4],
-    ) -> anyhow::Result<(BgBuffer, BgBuffer)> {
-        let tree = colour_buffer_new(backend, qh, [0, 0, 0, 0])?;
+        bg_colour: Rgba<u8>,
+    ) -> anyhow::Result<(OwnedBuffer, OwnedBuffer)> {
+        let tree = colour_buffer_new(
+            backend,
+            shm,
+            qh,
+            Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 0,
+            },
+        )?;
 
-        let background = colour_buffer_new(backend, qh, bg_colour)?;
+        let background = colour_buffer_new(backend, shm, qh, bg_colour)?;
 
         Ok((tree, background))
     }
@@ -243,8 +189,8 @@ impl Ui {
         backend: &Backend,
         qh: &QueueHandle<Backend>,
         weak: &WeakUi,
-        tree_buffer: BgBuffer,
-        background: BgBuffer,
+        tree_buffer: OwnedBuffer,
+        background: OwnedBuffer,
         events: Sender<UiEvent>,
     ) -> Self {
         let empty_region = backend.compositor.create_region(qh, ());
@@ -259,7 +205,7 @@ impl Ui {
         });
 
         let tree_surface = backend.compositor.create_surface(qh, ());
-        tree_surface.attach(Some(&tree_buffer.buffer), 0, 0);
+        tree_surface.attach(Some(&tree_buffer.0), 0, 0);
         tree_surface.set_input_region(Some(&empty_region));
         tree_surface.commit();
 
@@ -320,9 +266,7 @@ impl Ui {
     }
 
     pub fn finish_show(&mut self) {
-        self.root
-            .surface
-            .attach(Some(&self.background.buffer), 0, 0);
+        self.root.surface.attach(Some(&self.background.0), 0, 0);
         self.root.surface.commit();
 
         self.mapped = true;

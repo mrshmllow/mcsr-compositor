@@ -17,9 +17,15 @@ interface types {
         mirrors: list<mirror>,
     }
 
+    record rgba {
+        r: u8,
+        g: u8,
+        b: u8,
+        a: u8,
+    }
+
     record initial {
-        // rgba
-        background: tuple<u8, u8, u8, u8>,
+        background: rgba,
     }
 
     variant value {

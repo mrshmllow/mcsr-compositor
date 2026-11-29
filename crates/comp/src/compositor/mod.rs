@@ -4,6 +4,7 @@ mod ui;
 use std::sync::{Arc, Mutex};
 
 use calloop_wayland_source::WaylandSource;
+use rgb::Rgba;
 use tracing::debug;
 
 use crate::{
@@ -18,8 +19,17 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
     let (mut backend, queue) = Backend::new()?;
     let qh = queue.handle();
 
-    let (tree_buffer, background) =
-        Ui::create_buffers(&backend, &qh, config.initial.background.into())?;
+    let (tree_buffer, background) = Ui::create_buffers(
+        &backend,
+        &backend.shm,
+        &qh,
+        Rgba {
+            r: config.initial.background.r,
+            g: config.initial.background.g,
+            b: config.initial.background.b,
+            a: config.initial.background.a,
+        },
+    )?;
 
     let (events_tx, events_rx) = calloop::channel::channel::<UiEvent>();
 

@@ -326,6 +326,7 @@ dependencies = [
  "calloop",
  "calloop-wayland-source",
  "clap",
+ "rgb",
  "rustix 1.1.6",
  "smithay",
  "tracing",
@@ -1701,6 +1702,15 @@ dependencies = [
  "rustc-hash",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "rgb"
+version = "0.8.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

@@ -5,6 +5,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::comp::config::types::Rgba;
+
 wit_bindgen::generate!({
     world: "backend",
     path: "../../wit",
@@ -17,12 +19,17 @@ struct Config {
 
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 enum Background {
-    Colour(u8, u8, u8, u8),
+    Colour { r: u8, g: u8, b: u8, a: u8 },
 }
 
 impl Default for Background {
     fn default() -> Self {
-        Self::Colour(0, 0, 0, 0)
+        Self::Colour {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        }
     }
 }
 
@@ -58,10 +65,10 @@ impl Guest for Component {
             write_default_kdl()?
         };
 
-        let Background::Colour(r, g, b, a) = config.background;
+        let Background::Colour { r, g, b, a } = config.background;
 
         Ok(Initial {
-            background: (r, g, b, a),
+            background: Rgba { r, g, b, a },
         })
     }
 

@@ -10,7 +10,12 @@ struct Component;
 impl Guest for Component {
     fn init() -> ::core::result::Result<Initial, _rt::String> {
         Ok(Initial {
-            background: (50, 168, 82, 255),
+            background: comp::config::types::Rgba {
+                r: 50,
+                g: 168,
+                b: 82,
+                a: 255,
+            },
         })
     }
 

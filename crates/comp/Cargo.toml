@@ -9,6 +9,7 @@ anyhow = "1.0.105"
 calloop = "0.14"
 calloop-wayland-source = "0.4"
 clap = { version = "4.6.10", features = ["derive"] }
+rgb = "0.8.53"
 rustix = { version = "1", features = ["fs", "mm"] }
 smithay = { version = "0.7.0", default-features = false, features = [
   "wayland_frontend",
