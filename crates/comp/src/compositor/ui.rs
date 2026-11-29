@@ -16,6 +16,7 @@ use wayland_client::{
 };
 use wayland_protocols::{
     wp::{
+        single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
         tearing_control::v1::client::wp_tearing_control_v1::{self, WpTearingControlV1},
         viewporter::client::wp_viewport::WpViewport,
     },
@@ -44,13 +45,15 @@ fn widen_colour(colour: Rgba<u8>) -> Rgba<u32> {
 }
 
 fn colour_buffer_new(
-    backend: &Backend,
+    single_pixel_buffer_manager: &Option<WpSinglePixelBufferManagerV1>,
     shm: &WlShm,
     qh: &QueueHandle<Backend>,
     colour: Rgba<u8>,
 ) -> anyhow::Result<OwnedBuffer> {
-    if let Some(manager) = backend.single_pixel_buffer_manager.as_ref() {
-        let premultiplied = widen_colour(premultiply(colour));
+    let premult = premultiply(colour);
+
+    if let Some(manager) = single_pixel_buffer_manager.as_ref() {
+        let premultiplied = widen_colour(premult);
 
         let buffer = manager.create_u32_rgba_buffer(
             premultiplied.r,
@@ -64,20 +67,10 @@ fn colour_buffer_new(
         return Ok(OwnedBuffer(buffer));
     }
 
-    let premultiplied = premultiply(colour);
-
     let fd = memfd_create("leahwall-shm", MemfdFlags::CLOEXEC)?;
     let mut file = File::from(fd);
     // Argb8888 is a little-endian 0xAARRGGBB word
-    file.write_all(
-        &u32::from_be_bytes([
-            premultiplied.a,
-            premultiplied.r,
-            premultiplied.g,
-            premultiplied.b,
-        ])
-        .to_le_bytes(),
-    )?;
+    file.write_all(&[premult.b, premult.g, premult.r, premult.a])?;
 
     let pool = shm.create_pool(file.as_fd(), 4, qh, ());
     let buffer = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, qh, ());
@@ -154,30 +147,30 @@ pub struct Ui {
     pub events: VecDeque<UiEvent>,
 }
 
+pub fn create_bg_buffers(
+    single_pixel_buffer_manager: &Option<WpSinglePixelBufferManagerV1>,
+    shm: &WlShm,
+    qh: &QueueHandle<Backend>,
+    bg_colour: Rgba<u8>,
+) -> anyhow::Result<(OwnedBuffer, OwnedBuffer)> {
+    let tree = colour_buffer_new(
+        single_pixel_buffer_manager,
+        shm,
+        qh,
+        Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        },
+    )?;
+
+    let background = colour_buffer_new(single_pixel_buffer_manager, shm, qh, bg_colour)?;
+
+    Ok((tree, background))
+}
+
 impl Ui {
-    pub fn create_buffers(
-        backend: &Backend,
-        shm: &WlShm,
-        qh: &QueueHandle<Backend>,
-        bg_colour: Rgba<u8>,
-    ) -> anyhow::Result<(OwnedBuffer, OwnedBuffer)> {
-        let tree = colour_buffer_new(
-            backend,
-            shm,
-            qh,
-            Rgba {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0,
-            },
-        )?;
-
-        let background = colour_buffer_new(backend, shm, qh, bg_colour)?;
-
-        Ok((tree, background))
-    }
-
     pub fn new(
         backend: &Backend,
         qh: &QueueHandle<Backend>,

@@ -9,7 +9,7 @@ use tracing::debug;
 use crate::{
     compositor::{
         backend::Backend,
-        ui::{Ui, UiEvent},
+        ui::{Ui, UiEvent, create_bg_buffers},
     },
     config::ConfigEngine,
 };
@@ -18,8 +18,8 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
     let (mut backend, queue) = Backend::new()?;
     let qh = queue.handle();
 
-    let (tree_buffer, background) = Ui::create_buffers(
-        &backend,
+    let (tree_buffer, background) = create_bg_buffers(
+        &backend.single_pixel_buffer_manager,
         &backend.shm,
         &qh,
         Rgba {
