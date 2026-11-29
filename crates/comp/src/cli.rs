@@ -18,9 +18,8 @@ pub enum Commands {
         #[arg(long, value_name = ":lua | :kdl | <CONFIG_PLUGIN>")]
         config_plugin: ConfigPlugin,
 
-        // #[arg(long)]
-        // config: PathBuf,
-        #[arg(last = true)]
+        /// Command to wrap, with its arguments.
+        #[arg(last = true, required = true)]
         arguments: Vec<String>,
     },
 }
