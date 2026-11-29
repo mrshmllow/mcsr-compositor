@@ -32,10 +32,7 @@ use wayland_protocols::{
     },
     xdg::{
         decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
-        shell::client::{
-            xdg_surface::{self, XdgSurface},
-            xdg_wm_base::{self, XdgWmBase},
-        },
+        shell::client::xdg_wm_base::{self, XdgWmBase},
     },
 };
 

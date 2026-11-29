@@ -30,7 +30,7 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
         },
     )?;
 
-    let mut ui = Ui::new(&backend, &qh, tree_buffer, background);
+    let ui = Ui::new(&backend, &qh, tree_buffer, background);
     ui.show();
     backend.ui = Some(ui);
 
@@ -50,7 +50,7 @@ pub fn run(config: &ConfigEngine) -> anyhow::Result<()> {
                     if !ui.mapped {
                         ui.finish_show();
                     }
-                    debug!("ui resize");
+                    debug!(size = ?ui.dimensions, "ui resize");
                 }
             }
         }

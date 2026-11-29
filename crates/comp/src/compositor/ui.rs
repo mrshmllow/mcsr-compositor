@@ -120,6 +120,12 @@ pub struct UiTree {
 }
 
 #[derive(Debug)]
+pub struct Size {
+    width: i32,
+    height: i32,
+}
+
+#[derive(Debug)]
 pub struct Ui {
     pub empty_region: WlRegion,
 
@@ -131,16 +137,11 @@ pub struct Ui {
     pub xdg_toplevel: XdgToplevel,
     pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
-    pub width: i32,
-    pub height: i32,
-    pub render_width: i32,
-    pub render_height: i32,
-    pub fullscreen_width: i32,
-    pub fullscreen_height: i32,
+    pub dimensions: Size,
+    pub render_dimensions: Size,
 
     pub mapped: bool,
     pub resize: bool,
-    pub fullscreen: bool,
 
     pub background: OwnedBuffer,
 
@@ -227,15 +228,16 @@ impl Ui {
             xdg_surface,
             xdg_toplevel,
             xdg_decoration,
-            width: 0,
-            height: 0,
-            render_width: 0,
-            render_height: 0,
-            fullscreen_width: 0,
-            fullscreen_height: 0,
+            dimensions: Size {
+                width: 0,
+                height: 0,
+            },
+            render_dimensions: Size {
+                width: 0,
+                height: 0,
+            },
             mapped: false,
             resize: false,
-            fullscreen: false,
             background,
             events: VecDeque::new(),
         }
@@ -255,53 +257,23 @@ impl Ui {
         self.mapped = true;
     }
 
-    #[allow(dead_code)]
-    pub fn set_fullscreen(&mut self, fullscreen: bool) {
-        if self.fullscreen == fullscreen {
-            return;
-        }
-
-        if fullscreen {
-            self.xdg_toplevel.set_fullscreen(None);
-        } else {
-            self.xdg_toplevel.unset_fullscreen();
-        }
-
-        self.fullscreen = fullscreen;
-        debug!(fullscreen = self.fullscreen, "ui.fullscreen");
-    }
-
-    fn on_toplevel_configure(&mut self, width: i32, height: i32, states: &[u8]) {
+    const fn on_toplevel_configure(&mut self, width: i32, height: i32, _states: &[u8]) {
         if width > 0 {
-            self.width = width;
-        } else if self.width == 0 {
-            self.width = DEFAULT_WIDTH;
+            self.dimensions.width = width;
+        } else if self.dimensions.width == 0 {
+            self.dimensions.width = DEFAULT_WIDTH;
         }
 
         if height > 0 {
-            self.height = height;
-        } else if self.height == 0 {
-            self.height = DEFAULT_HEIGHT;
+            self.dimensions.height = height;
+        } else if self.dimensions.height == 0 {
+            self.dimensions.height = DEFAULT_HEIGHT;
         }
 
         self.resize = true;
 
-        let fullscreen = states
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|state| u32::from_ne_bytes(*state) == xdg_toplevel::State::Fullscreen as u32);
-        self.fullscreen = fullscreen;
-
-        if fullscreen && self.fullscreen_width > 0 && self.fullscreen_height > 0 {
-            self.render_width = self.fullscreen_width;
-            self.render_height = self.fullscreen_height;
-        } else {
-            self.render_width = self.width;
-            self.render_height = self.height;
-        }
-
-        debug!(fullscreen = self.fullscreen, "ui.fullscreen");
+        self.render_dimensions.width = self.dimensions.width;
+        self.render_dimensions.height = self.dimensions.height;
     }
 
     fn on_toplevel_close(&mut self) {
@@ -318,16 +290,18 @@ impl Ui {
         xdg_surface: &XdgSurface,
         serial: u32,
     ) -> Option<UiEvent> {
-        xdg_surface.set_window_geometry(0, 0, self.width, self.height);
-        self.root.viewport.set_destination(self.width, self.height);
+        xdg_surface.set_window_geometry(0, 0, self.dimensions.width, self.dimensions.height);
+        self.root
+            .viewport
+            .set_destination(self.dimensions.width, self.dimensions.height);
 
         xdg_surface.ack_configure(serial);
 
         let resized = std::mem::take(&mut self.resize);
 
         if resized {
-            debug!(width = self.width, "ui.width");
-            debug!(height = self.height, "ui.height");
+            debug!(width = self.dimensions.width, "ui.width");
+            debug!(height = self.dimensions.height, "ui.height");
         }
 
         self.root.surface.commit();
@@ -365,10 +339,10 @@ impl Dispatch<XdgSurface, ()> for Backend {
     ) {
         let Some(ui) = state.ui.as_mut() else { return };
 
-        if let xdg_surface::Event::Configure { serial } = event {
-            if let Some(event) = ui.on_xdg_surface_configure(xdg_surface, serial) {
-                ui.events.push_back(event);
-            }
+        if let xdg_surface::Event::Configure { serial } = event
+            && let Some(event) = ui.on_xdg_surface_configure(xdg_surface, serial)
+        {
+            ui.events.push_back(event);
         }
     }
 }
