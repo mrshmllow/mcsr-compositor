@@ -153,17 +153,7 @@ pub fn create_bg_buffers(
     qh: &QueueHandle<Backend>,
     bg_colour: Rgba<u8>,
 ) -> anyhow::Result<(OwnedBuffer, OwnedBuffer)> {
-    let tree = colour_buffer_new(
-        single_pixel_buffer_manager,
-        shm,
-        qh,
-        Rgba {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        },
-    )?;
+    let tree = colour_buffer_new(single_pixel_buffer_manager, shm, qh, Rgba::default())?;
 
     let background = colour_buffer_new(single_pixel_buffer_manager, shm, qh, bg_colour)?;
 
