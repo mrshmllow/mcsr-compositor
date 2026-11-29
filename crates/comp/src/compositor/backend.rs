@@ -140,45 +140,6 @@ where
         .map_err(|e| anyhow::anyhow!("host compositor: {name} (need v{}+): {e}", I::MIN_VERSION))
 }
 
-struct StartupGlobals {
-    compositor: WlCompositor,
-    data_device_manager: WlDataDeviceManager,
-    linux_dmabuf: ZwpLinuxDmabufV1,
-    pointer_constraints: ZwpPointerConstraintsV1,
-    relative_pointer_manager: ZwpRelativePointerManagerV1,
-    shm: WlShm,
-    subcompositor: WlSubcompositor,
-    viewporter: WpViewporter,
-    xdg_wm_base: XdgWmBase,
-
-    alpha_modifier: Option<WpAlphaModifierV1>,
-    cursor_shape_manager: Option<WpCursorShapeManagerV1>,
-    linux_drm_syncobj_manager: Option<WpLinuxDrmSyncobjManagerV1>,
-    single_pixel_buffer_manager: Option<WpSinglePixelBufferManagerV1>,
-    tearing_control: Option<WpTearingControlManagerV1>,
-    xdg_decoration_manager: Option<ZxdgDecorationManagerV1>,
-}
-
-fn bind_globals(globals: &GlobalList, qh: &QueueHandle<Backend>) -> anyhow::Result<StartupGlobals> {
-    Ok(StartupGlobals {
-        alpha_modifier: bind::<WpAlphaModifierV1>(globals, qh).ok(),
-        compositor: bind::<WlCompositor>(globals, qh)?,
-        cursor_shape_manager: bind::<WpCursorShapeManagerV1>(globals, qh).ok(),
-        data_device_manager: bind::<WlDataDeviceManager>(globals, qh)?,
-        linux_dmabuf: bind::<ZwpLinuxDmabufV1>(globals, qh)?,
-        linux_drm_syncobj_manager: bind::<WpLinuxDrmSyncobjManagerV1>(globals, qh).ok(),
-        pointer_constraints: bind::<ZwpPointerConstraintsV1>(globals, qh)?,
-        relative_pointer_manager: bind::<ZwpRelativePointerManagerV1>(globals, qh)?,
-        shm: bind::<WlShm>(globals, qh)?,
-        single_pixel_buffer_manager: bind::<WpSinglePixelBufferManagerV1>(globals, qh).ok(),
-        subcompositor: bind::<WlSubcompositor>(globals, qh)?,
-        tearing_control: bind::<WpTearingControlManagerV1>(globals, qh).ok(),
-        viewporter: bind::<WpViewporter>(globals, qh)?,
-        xdg_decoration_manager: bind::<ZxdgDecorationManagerV1>(globals, qh).ok(),
-        xdg_wm_base: bind::<XdgWmBase>(globals, qh)?,
-    })
-}
-
 impl Backend {
     /// `server_backend_create`.in waywall
     pub fn new() -> anyhow::Result<(Self, EventQueue<Self>)> {
@@ -187,28 +148,25 @@ impl Backend {
         let (globals, mut queue) = registry_queue_init::<Self>(&conn)?;
         let qh = queue.handle();
 
-        let startup = bind_globals(&globals, &qh)?;
-
         let mut backend = Self {
             seat: Seat::default(),
             shm_formats: Vec::new(),
 
-            compositor: startup.compositor,
-            data_device_manager: startup.data_device_manager,
-            linux_dmabuf: startup.linux_dmabuf,
-            pointer_constraints: startup.pointer_constraints,
-            relative_pointer_manager: startup.relative_pointer_manager,
-            shm: startup.shm,
-            subcompositor: startup.subcompositor,
-            viewporter: startup.viewporter,
-            xdg_wm_base: startup.xdg_wm_base,
-
-            alpha_modifier: startup.alpha_modifier,
-            cursor_shape_manager: startup.cursor_shape_manager,
-            linux_drm_syncobj_manager: startup.linux_drm_syncobj_manager,
-            single_pixel_buffer_manager: startup.single_pixel_buffer_manager,
-            tearing_control: startup.tearing_control,
-            xdg_decoration_manager: startup.xdg_decoration_manager,
+            alpha_modifier: bind::<WpAlphaModifierV1>(&globals, &qh).ok(),
+            compositor: bind::<WlCompositor>(&globals, &qh)?,
+            cursor_shape_manager: bind::<WpCursorShapeManagerV1>(&globals, &qh).ok(),
+            data_device_manager: bind::<WlDataDeviceManager>(&globals, &qh)?,
+            linux_dmabuf: bind::<ZwpLinuxDmabufV1>(&globals, &qh)?,
+            linux_drm_syncobj_manager: bind::<WpLinuxDrmSyncobjManagerV1>(&globals, &qh).ok(),
+            pointer_constraints: bind::<ZwpPointerConstraintsV1>(&globals, &qh)?,
+            relative_pointer_manager: bind::<ZwpRelativePointerManagerV1>(&globals, &qh)?,
+            shm: bind::<WlShm>(&globals, &qh)?,
+            single_pixel_buffer_manager: bind::<WpSinglePixelBufferManagerV1>(&globals, &qh).ok(),
+            subcompositor: bind::<WlSubcompositor>(&globals, &qh)?,
+            tearing_control: bind::<WpTearingControlManagerV1>(&globals, &qh).ok(),
+            viewporter: bind::<WpViewporter>(&globals, &qh)?,
+            xdg_decoration_manager: bind::<ZxdgDecorationManagerV1>(&globals, &qh).ok(),
+            xdg_wm_base: bind::<XdgWmBase>(&globals, &qh)?,
 
             events: VecDeque::new(),
             registry: globals.registry().clone(),
