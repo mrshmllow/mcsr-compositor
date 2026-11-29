@@ -122,6 +122,16 @@ pub struct Size {
     height: i32 = 480,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Surfaces created
+    Created,
+    /// bufferless commit sent, waiting for the first configure
+    Showing,
+    /// window is visible
+    Mapped,
+}
+
 #[derive(Debug)]
 pub struct Ui {
     pub empty_region: WlRegion,
@@ -138,7 +148,7 @@ pub struct Ui {
     pub size: Option<Size>,
     pub pending: Option<Size>,
 
-    pub mapped: bool,
+    pub phase: Phase,
 
     pub background: OwnedBuffer,
 
@@ -225,25 +235,29 @@ impl Ui {
             xdg_toplevel,
             xdg_decoration,
             size: None,
-            mapped: false,
+            phase: Phase::Created,
             pending: None,
             background,
             events: VecDeque::new(),
         }
     }
 
-    pub fn show(&self) {
-        debug_assert!(!self.mapped);
+    pub fn show(&mut self) {
+        debug_assert_eq!(self.phase, Phase::Created);
 
         self.root.surface.attach(None, 0, 0);
         self.root.surface.commit();
+
+        self.phase = Phase::Showing;
     }
 
     pub fn finish_show(&mut self) {
+        debug_assert_eq!(self.phase, Phase::Showing);
+
         self.root.surface.attach(Some(&self.background.0), 0, 0);
         self.root.surface.commit();
 
-        self.mapped = true;
+        self.phase = Phase::Mapped;
     }
 
     fn on_toplevel_configure(&mut self, width: i32, height: i32, _states: &[u8]) {
@@ -257,7 +271,7 @@ impl Ui {
     }
 
     fn on_toplevel_close(&mut self) {
-        if !self.mapped {
+        if self.phase != Phase::Mapped {
             warn!("received spurious xdg_toplevel.close from remote compositor");
             return;
         }
@@ -271,11 +285,16 @@ impl Ui {
         xdg_surface.set_window_geometry(0, 0, size.width, size.height);
         self.root.viewport.set_destination(size.width, size.height);
         xdg_surface.ack_configure(serial);
-        self.root.surface.commit();
 
         if self.size != Some(size) {
             self.size = Some(size);
             self.events.push_back(UiEvent::Resize);
+        }
+
+        if self.phase == Phase::Showing {
+            self.finish_show();
+        } else {
+            self.root.surface.commit();
         }
     }
 }
