@@ -32,9 +32,14 @@ use wayland_protocols::{
     },
     xdg::{
         decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
-        shell::client::xdg_wm_base::{self, XdgWmBase},
+        shell::client::{
+            xdg_surface::{self, XdgSurface},
+            xdg_wm_base::{self, XdgWmBase},
+        },
     },
 };
+
+use crate::compositor::ui::Ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendEvent {
@@ -94,6 +99,8 @@ pub struct Backend {
     pub events: VecDeque<BackendEvent>,
     pub registry: WlRegistry,
     pub connection: Connection,
+
+    pub ui: Option<Ui>,
 }
 
 trait Global: Proxy + 'static {
@@ -171,6 +178,8 @@ impl Backend {
             events: VecDeque::new(),
             registry: globals.registry().clone(),
             connection: conn,
+
+            ui: None,
         };
 
         globals.contents().with_list(|list| {

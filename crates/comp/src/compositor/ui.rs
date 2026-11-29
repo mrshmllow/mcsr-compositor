@@ -1,11 +1,5 @@
-use std::{
-    fs::File,
-    io::Write,
-    os::fd::AsFd,
-    sync::{Arc, Mutex, Weak},
-};
+use std::{collections::VecDeque, fs::File, io::Write, os::fd::AsFd};
 
-use calloop::channel::Sender;
 use rgb::{ColorComponentMap, Rgba};
 use rustix::fs::{MemfdFlags, memfd_create};
 use tracing::{debug, warn};
@@ -110,14 +104,10 @@ pub enum UiEvent {
     Resize,
 }
 
-pub type WeakUi = Weak<Mutex<Ui>>;
-pub type SharedUi = Arc<Mutex<Ui>>;
-
 #[derive(Debug)]
 pub struct UiRoot {
     pub surface: WlSurface,
     pub viewport: WpViewport,
-    #[allow(dead_code)]
     pub tearing_control: Option<WpTearingControlV1>,
 }
 
@@ -131,17 +121,14 @@ pub struct UiTree {
 
 #[derive(Debug)]
 pub struct Ui {
-    #[allow(dead_code)]
     pub empty_region: WlRegion,
 
     pub root: UiRoot,
     #[allow(dead_code)]
     pub tree: UiTree,
 
-    #[allow(dead_code)]
     pub xdg_surface: XdgSurface,
     pub xdg_toplevel: XdgToplevel,
-    #[allow(dead_code)]
     pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     pub width: i32,
@@ -157,7 +144,7 @@ pub struct Ui {
 
     pub background: OwnedBuffer,
 
-    pub events: Sender<UiEvent>,
+    pub events: VecDeque<UiEvent>,
 }
 
 impl Ui {
@@ -188,10 +175,8 @@ impl Ui {
     pub fn new(
         backend: &Backend,
         qh: &QueueHandle<Backend>,
-        weak: &WeakUi,
         tree_buffer: OwnedBuffer,
         background: OwnedBuffer,
-        events: Sender<UiEvent>,
     ) -> Self {
         let empty_region = backend.compositor.create_region(qh, ());
 
@@ -215,10 +200,8 @@ impl Ui {
                 .get_subsurface(&tree_surface, &root_surface, qh, ());
         tree_subsurface.set_desync();
 
-        let xdg_surface = backend
-            .xdg_wm_base
-            .get_xdg_surface(&root_surface, qh, weak.clone());
-        let xdg_toplevel = xdg_surface.get_toplevel(qh, weak.clone());
+        let xdg_surface = backend.xdg_wm_base.get_xdg_surface(&root_surface, qh, ());
+        let xdg_toplevel = xdg_surface.get_toplevel(qh, ());
 
         xdg_toplevel.set_title("leahwall".to_owned());
         xdg_toplevel.set_app_id("leahwall".to_owned());
@@ -254,7 +237,7 @@ impl Ui {
             resize: false,
             fullscreen: false,
             background,
-            events,
+            events: VecDeque::new(),
         }
     }
 
@@ -321,63 +304,85 @@ impl Ui {
         debug!(fullscreen = self.fullscreen, "ui.fullscreen");
     }
 
-    fn on_toplevel_close(&self) {
+    fn on_toplevel_close(&mut self) {
         if !self.mapped {
             warn!("received spurious xdg_toplevel.close from remote compositor");
             return;
         }
 
-        let _ = self.events.send(UiEvent::Close);
+        self.events.push_back(UiEvent::Close);
     }
 
-    fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
+    fn on_xdg_surface_configure(
+        &mut self,
+        xdg_surface: &XdgSurface,
+        serial: u32,
+    ) -> Option<UiEvent> {
         xdg_surface.set_window_geometry(0, 0, self.width, self.height);
         self.root.viewport.set_destination(self.width, self.height);
 
         xdg_surface.ack_configure(serial);
 
-        if self.resize {
-            let _ = self.events.send(UiEvent::Resize);
-            self.resize = false;
+        let resized = std::mem::take(&mut self.resize);
 
+        if resized {
             debug!(width = self.width, "ui.width");
             debug!(height = self.height, "ui.height");
         }
 
         self.root.surface.commit();
+
+        resized.then_some(UiEvent::Resize)
     }
 }
 
-impl Dispatch<XdgSurface, WeakUi> for Backend {
-    fn event(
-        _: &mut Self,
-        xdg_surface: &XdgSurface,
-        event: xdg_surface::Event,
-        ui: &WeakUi,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(ui) = ui.upgrade() else { return };
-        let mut ui = ui.lock().expect("ui mutex poisoned");
-
-        if let xdg_surface::Event::Configure { serial } = event {
-            ui.on_xdg_surface_configure(xdg_surface, serial);
+impl Drop for UiRoot {
+    fn drop(&mut self) {
+        if let Some(ref control) = self.tearing_control {
+            control.destroy();
         }
     }
 }
 
-impl Dispatch<XdgToplevel, WeakUi> for Backend {
+impl Drop for Ui {
+    fn drop(&mut self) {
+        if let Some(d) = &self.xdg_decoration {
+            d.destroy();
+        }
+        self.xdg_toplevel.destroy();
+        self.xdg_surface.destroy();
+    }
+}
+
+impl Dispatch<XdgSurface, ()> for Backend {
     fn event(
-        _: &mut Self,
-        _: &XdgToplevel,
-        event: xdg_toplevel::Event,
-        ui: &WeakUi,
+        state: &mut Self,
+        xdg_surface: &XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let Some(ui) = ui.upgrade() else { return };
-        let mut ui = ui.lock().expect("ui mutex poisoned");
+        let Some(ui) = state.ui.as_mut() else { return };
 
+        if let xdg_surface::Event::Configure { serial } = event {
+            if let Some(event) = ui.on_xdg_surface_configure(xdg_surface, serial) {
+                ui.events.push_back(event);
+            }
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, ()> for Backend {
+    fn event(
+        state: &mut Self,
+        _: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(ui) = state.ui.as_mut() else { return };
         match event {
             xdg_toplevel::Event::Configure {
                 width,
