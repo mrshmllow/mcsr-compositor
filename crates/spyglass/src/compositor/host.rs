@@ -1,25 +1,17 @@
-use std::{ffi::c_void, fs::File, io::Write, os::fd::AsFd, sync::Arc};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::{fs::File, io::Write, os::fd::AsFd};
 
 use rgb::Rgba;
 use rustix::fs::{MemfdFlags, memfd_create};
-use smithay::output::{Mode, Output};
-use smithay::{
-    backend::{
-        egl::{
-            EGLContext, EGLDisplay, EGLError, EGLSurface,
-            display::EGLDisplayHandle,
-            ffi,
-            native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform},
-            wrap_egl_call_ptr,
-        },
-        renderer::gles::{GlesRenderer, GlesTarget},
-    },
-    egl_platform,
-};
-use tracing::info;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
+use smithay::output::Mode;
+use tracing::debug;
+use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_surface;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
-    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
+    globals::{GlobalList, GlobalListContents},
     protocol::{
         wl_buffer::WlBuffer,
         wl_compositor::WlCompositor,
@@ -33,7 +25,6 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
-use wayland_egl::WlEglSurface;
 use wayland_protocols::{
     wp::{
         alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
@@ -95,6 +86,7 @@ impl Global for XdgWmBase {}
 impl Global for ZwpPointerConstraintsV1 {}
 impl Global for wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1 {}
 impl Global for WpAlphaModifierV1 {}
+impl Global for WlOutput {}
 impl Global for WpCursorShapeManagerV1 {}
 impl Global for WpLinuxDrmSyncobjManagerV1 {}
 impl Global for WpSinglePixelBufferManagerV1 {}
@@ -112,8 +104,23 @@ impl Drop for OwnedBuffer {
 
 #[derive(Debug, Eq, PartialEq, Clone, Default, Copy)]
 pub struct Size {
-    width: i32 = 640,
-    height: i32 = 480,
+    pub(crate) width: i32 = 640,
+    pub(crate) height: i32 = 480,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OutputInfo {
+    pub scale: i32,
+    pub mode: Option<Mode>,
+    pub preferred: Option<Mode>,
+    pub subpixel: Option<wl_output::Subpixel>,
+    pub transform: Option<wl_output::Transform>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub make: String,
+    pub model: String,
+    pub physical_width: i32,
+    pub physical_height: i32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -137,7 +144,7 @@ struct HostWindow {
     pub phase: Phase,
 }
 /// the outer window
-pub(crate) struct Host {
+pub struct Host {
     events: Vec<HostEvent>,
     pub window: HostWindow,
 
@@ -153,8 +160,8 @@ pub(crate) struct Host {
 
     pub background: OwnedBuffer,
 
-    // Smithay output representing the nested compositor; updated on host configure.
-    pub output: Option<Output>,
+    pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
+    pub entered_output: Option<WlOutput>,
 }
 
 impl Host {
@@ -199,6 +206,21 @@ impl Host {
         let background =
             colour_buffer_new(single_pixel_buffer_manager.as_ref(), &shm, &qh, bg_colour)?;
 
+        let registry = globals.registry();
+        let mut outputs = HashMap::new();
+
+        for global in globals.contents().clone_list() {
+            if global.interface != WlOutput::interface().name {
+                continue;
+            }
+
+            let info = Arc::new(Mutex::new(OutputInfo::default()));
+            outputs.insert(
+                bind_output(registry, global.name, global.version, &qh, info.clone()),
+                info,
+            );
+        }
+
         Ok(Self {
             events: Vec::new(),
             window: HostWindow {
@@ -213,7 +235,8 @@ impl Host {
             host_surface,
             dirty: false,
             frame_pending: false,
-            output: None,
+            outputs,
+            entered_output: None,
             viewport,
             tearing_control,
             background,
@@ -254,6 +277,7 @@ impl Host {
         let size = self
             .window
             .pending
+            .take()
             .or(if let Phase::Mapped { size } = self.window.phase {
                 Some(size)
             } else {
@@ -265,35 +289,116 @@ impl Host {
         self.viewport.set_destination(size.width, size.height);
         xdg_surface.ack_configure(serial);
 
-        if let Phase::Mapped { size: mapped_size } = self.window.phase {
-            if mapped_size != size {
-                self.window.phase = Phase::Mapped { size };
-            }
-        } else if self.window.phase == Phase::Showing {
+        let previous = match self.window.phase {
+            Phase::Mapped { size } => Some(size),
+            _ => None,
+        };
+
+        if self.window.phase == Phase::Showing {
             self.host_surface.attach(Some(&self.background.0), 0, 0);
-            self.host_surface.commit();
-            self.window.phase = Phase::Mapped { size };
             tracing::info!(?size, "host window mapped");
-        } else {
-            self.host_surface.commit();
         }
+
+        self.window.phase = Phase::Mapped { size };
+
+        if previous != Some(size) {
+            self.events.push(HostEvent::Resize(size));
+        }
+
+        self.host_surface.commit();
+    }
+
+    fn output_changed(&mut self, output: &WlOutput) {
+        self.entered_output = Some(output.clone());
+
+        if self.entered_output.as_ref() != Some(output) {
+            return;
+        }
+
+        let info = match self.outputs.get(output) {
+            Some(info) => info.lock().unwrap().clone(),
+            None => return,
+        };
+
+        self.events.push(HostEvent::Output(info));
     }
 
     fn request_redraw(&mut self) {
         todo!()
     }
 
-    pub(crate) fn apply(&mut self, req: GuestRequest) {
+    pub(crate) fn apply(&mut self, _req: GuestRequest) {
         todo!()
     }
 
-    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
+    pub(crate) fn present(&mut self, _draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
         /* bind, draw, swap */
         todo!()
     }
 
-    pub(crate) fn wants_frame(&self) -> bool {
+    pub(crate) const fn wants_frame(&self) -> bool {
         matches!(self.window.phase, Phase::Mapped { .. }) && !self.frame_pending && self.dirty
+    }
+}
+
+impl Dispatch<WlOutput, Arc<Mutex<OutputInfo>>> for Host {
+    fn event(
+        state: &mut Self,
+        output: &WlOutput,
+        event: <WlOutput as Proxy>::Event,
+        info: &Arc<Mutex<OutputInfo>>,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let mut info = info.lock().unwrap();
+
+        match event {
+            wl_output::Event::Geometry {
+                physical_width,
+                physical_height,
+                subpixel,
+                make,
+                model,
+                transform,
+                ..
+            } => {
+                info.physical_width = physical_width;
+                info.physical_height = physical_height;
+                info.subpixel = subpixel.into_result().ok();
+                info.make = make;
+                info.model = model;
+                info.transform = transform.into_result().ok();
+            }
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                refresh,
+            } => {
+                let mode = Mode {
+                    size: (width, height).into(),
+                    refresh,
+                };
+                let flags = flags
+                    .into_result()
+                    .unwrap_or_else(|_| wl_output::Mode::empty());
+
+                if flags.contains(wl_output::Mode::Current) {
+                    info.mode = Some(mode);
+                }
+                if flags.contains(wl_output::Mode::Preferred) {
+                    info.preferred = Some(mode);
+                }
+            }
+            wl_output::Event::Scale { factor } => info.scale = factor,
+            wl_output::Event::Name { name } => info.name = Some(name),
+            wl_output::Event::Description { description } => info.description = Some(description),
+            wl_output::Event::Done => {
+                drop(info);
+                state.output_changed(output);
+            }
+            _ => todo!(),
+        }
     }
 }
 
@@ -321,9 +426,9 @@ impl Dispatch<XdgSurface, ()> for Host {
         state: &mut Self,
         proxy: &XdgSurface,
         event: <XdgSurface as Proxy>::Event,
-        data: &(),
-        conn: &Connection,
-        qhandle: &QueueHandle<Self>,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             state.on_xdg_surface_configure(proxy, serial);
@@ -333,14 +438,54 @@ impl Dispatch<XdgSurface, ()> for Host {
 
 impl Dispatch<WlRegistry, GlobalListContents> for Host {
     fn event(
-        _state: &mut Self,
-        _registry: &WlRegistry,
-        _event: wl_registry::Event,
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
-        _qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
-        // Host binds the globals it needs in Host::new; ignore later registry events.
+        match event {
+            // todo: add global remove for outputs
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == WlOutput::interface().name => {
+                let info = Arc::new(Mutex::new(OutputInfo::default()));
+
+                state.outputs.insert(
+                    bind_output(registry, name, version, qh, Arc::clone(&info)),
+                    info,
+                );
+
+                debug!("hotplugged WlOutput");
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlSurface, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _surface: &WlSurface,
+        event: wl_surface::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_surface::Event::Enter { output } => {
+                state.output_changed(&output);
+            }
+            wl_surface::Event::Leave { output }
+                if state.entered_output.as_ref() == Some(&output) =>
+            {
+                state.entered_output = None;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -403,6 +548,23 @@ where
         .map_err(|e| anyhow::anyhow!("host compositor: {name} (need v{}+): {e}", I::MIN_VERSION))
 }
 
+// binds a WlOutput with a minimum version of v4
+fn bind_output(
+    registry: &WlRegistry,
+    name: u32,
+    version: u32,
+    qh: &QueueHandle<Host>,
+    info: Arc<Mutex<OutputInfo>>,
+) -> WlOutput {
+    registry.bind(
+        name,
+        // require minimum of wl_output v4 for name and description
+        version.min(4),
+        qh,
+        Arc::clone(&info),
+    )
+}
+
 delegate_noop!(Host: ignore WlBuffer);
 
 delegate_noop!(Host: WlCompositor);
@@ -422,7 +584,6 @@ delegate_noop!(Host: WpSinglePixelBufferManagerV1);
 delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZwpLinuxDmabufV1);
 
-delegate_noop!(Host: ignore WlSurface);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Host: WlShmPool);
 

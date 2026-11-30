@@ -1,23 +1,31 @@
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use smithay::reexports::wayland_server::Display;
-use wayland_client::{Connection, EventQueue};
+use wayland_client::EventQueue;
 
-use crate::compositor::{guest::Guest, host::Host};
+use crate::compositor::{
+    guest::Guest,
+    host::{Host, OutputInfo, Size},
+};
 
 /// host -> guest events (outer window -> minecraft)
-pub(crate) enum HostEvent {}
+pub enum HostEvent {
+    /// Host window resized
+    Resize(Size),
+    /// Changed output
+    Output(OutputInfo),
+}
 
 /// guest -> host events (minecraft -> outer window)
-pub(crate) enum GuestRequest {}
+pub enum GuestRequest {}
 
-pub(crate) struct App {
+pub struct App {
     pub(crate) host: Host,
     pub(crate) guest: Guest,
 }
 
 impl App {
-    pub(crate) fn after_dispatch(&mut self) {}
+    pub(crate) const fn after_dispatch(&mut self) {}
 
     pub(crate) fn insert(
         &self,
@@ -27,7 +35,7 @@ impl App {
     ) -> anyhow::Result<()> {
         handle.insert_source(
             WaylandSource::new(self.host.connection.clone(), queue),
-            |_, queue, app: &mut App| {
+            |(), queue, app: &mut Self| {
                 let n = queue.dispatch_pending(&mut app.host)?;
 
                 app.pump();
@@ -38,7 +46,7 @@ impl App {
 
         handle.insert_source(
             Generic::new(display, Interest::READ, Mode::Level),
-            |_, display, app: &mut App| {
+            |_, display, app: &mut Self| {
                 unsafe { display.get_mut().dispatch_clients(&mut app.guest)? };
                 app.pump();
                 Ok(PostAction::Continue)
