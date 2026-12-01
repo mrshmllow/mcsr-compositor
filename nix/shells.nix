@@ -65,6 +65,9 @@
             # Older versions of this shell exported this for wasip3 too, which
             # shadowed Rust's wasip3 libc with the wasip1 one.
             unset CARGO_TARGET_WASM32_WASIP3_RUSTFLAGS
+
+            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.libglvnd ]}:$LD_LIBRARY_PATH"
+
           ''
         ];
       };

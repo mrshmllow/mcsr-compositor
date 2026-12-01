@@ -1,12 +1,18 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::{ffi::c_void, sync::Arc};
 use std::{fs::File, io::Write, os::fd::AsFd};
 
 use rgb::Rgba;
 use rustix::fs::{MemfdFlags, memfd_create};
+use smithay::backend::egl::display::EGLDisplayHandle;
+use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
+use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
+use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
+use smithay::egl_platform;
 use smithay::output::Mode;
-use tracing::debug;
+use tracing::{debug, error};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_surface;
 use wayland_client::{
@@ -25,6 +31,7 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
+use wayland_egl::WlEglSurface;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{
     wp::{
@@ -163,6 +170,8 @@ pub struct Host {
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
     pub entered_output: Option<WlOutput>,
+
+    pub presenter: Option<HostPresenter>,
 }
 
 impl Host {
@@ -241,6 +250,7 @@ impl Host {
             viewport,
             tearing_control,
             background,
+            presenter: None,
         })
     }
 
@@ -312,6 +322,19 @@ impl Host {
 
         self.window.phase = Phase::Mapped { size };
 
+        match self.presenter.as_mut() {
+            None => match self.create_presenter(size) {
+                Ok(p) => self.presenter = Some(p),
+                Err(e) => {
+                    error!(error = ?e, "presenter");
+                    return;
+                }
+            },
+            Some(p) => {
+                p.resize(size.width, size.height);
+            }
+        }
+
         if previous != Some(size) {
             self.events.push(HostEvent::Resize(size));
         }
@@ -334,6 +357,39 @@ impl Host {
         self.events.push(HostEvent::Output(info));
     }
 
+    pub(crate) fn create_presenter(&self, size: Size) -> anyhow::Result<HostPresenter> {
+        let egl_window = WlEglSurface::new(self.host_surface.id(), size.width, size.height)?;
+
+        let wl_display = self.connection.backend().display_ptr().cast();
+        let egl_display = unsafe { EGLDisplay::new(WaylandNativeDisplay(wl_display))? };
+
+        let context = EGLContext::new_with_config(
+            &egl_display,
+            smithay::backend::egl::context::GlAttributes {
+                version: (2, 0),
+                profile: None,
+                debug: false,
+                vsync: false,
+            },
+            smithay::backend::egl::context::PixelFormatRequirements::_8_bit(),
+        )?;
+        let egl_surface = unsafe {
+            EGLSurface::new(
+                &egl_display,
+                context.pixel_format().unwrap(),
+                context.config_id(),
+                WlEglWindow(egl_window),
+            )?
+        };
+
+        let renderer = unsafe { GlesRenderer::new(context)? };
+
+        Ok(HostPresenter {
+            egl_surface,
+            renderer,
+        })
+    }
+
     fn request_redraw(&mut self) {
         todo!()
     }
@@ -342,10 +398,7 @@ impl Host {
         todo!()
     }
 
-    pub(crate) fn present(&mut self, _draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
-        /* bind, draw, swap */
-        todo!()
-    }
+    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {}
 
     pub(crate) const fn wants_frame(&self) -> bool {
         matches!(self.window.phase, Phase::Mapped { .. }) && !self.frame_pending && self.dirty
@@ -614,5 +667,66 @@ impl Dispatch<XdgWmBase, ()> for Host {
         if let xdg_wm_base::Event::Ping { serial } = event {
             base.pong(serial);
         }
+    }
+}
+
+struct WlEglWindow(WlEglSurface);
+
+unsafe impl EGLNativeSurface for WlEglWindow {
+    unsafe fn create(
+        &self,
+        display: &Arc<EGLDisplayHandle>,
+        config_id: ffi::egl::types::EGLConfig,
+    ) -> Result<*const c_void, EGLError> {
+        // Same surface attributes as Smithay's winit backend.
+        static ATTRIBUTES: [ffi::EGLint; 3] = [
+            ffi::egl::RENDER_BUFFER.cast_signed(),
+            ffi::egl::BACK_BUFFER.cast_signed(),
+            ffi::egl::NONE.cast_signed(),
+        ];
+
+        wrap_egl_call_ptr(|| unsafe {
+            ffi::egl::CreatePlatformWindowSurfaceEXT(
+                display.handle,
+                config_id,
+                self.0.ptr().cast_mut(),
+                ATTRIBUTES.as_ptr(),
+            )
+        })
+    }
+
+    fn resize(&self, width: i32, height: i32, dx: i32, dy: i32) -> bool {
+        self.0.resize(width, height, dx, dy);
+        true
+    }
+
+    fn identifier(&self) -> Option<String> {
+        Some(APP_ID.to_string())
+    }
+}
+
+pub struct HostPresenter {
+    pub egl_surface: EGLSurface,
+    pub renderer: GlesRenderer,
+}
+
+impl HostPresenter {
+    pub fn resize(&self, width: i32, height: i32) {
+        self.egl_surface.resize(width, height, 0, 0);
+    }
+}
+
+struct WaylandNativeDisplay(*mut c_void);
+
+unsafe impl Send for WaylandNativeDisplay {}
+
+impl EGLNativeDisplay for WaylandNativeDisplay {
+    fn supported_platforms(&self) -> Vec<EGLPlatform<'_>> {
+        vec![
+            // see: https://www.khronos.org/registry/EGL/extensions/KHR/EGL_KHR_platform_wayland.txt
+            egl_platform!(PLATFORM_WAYLAND_KHR, self.0, &["EGL_KHR_platform_wayland"]),
+            // see: https://www.khronos.org/registry/EGL/extensions/EXT/EGL_EXT_platform_wayland.txt
+            egl_platform!(PLATFORM_WAYLAND_EXT, self.0, &["EGL_EXT_platform_wayland"]),
+        ]
     }
 }

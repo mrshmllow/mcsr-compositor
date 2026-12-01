@@ -1,5 +1,10 @@
 use smithay::{
-    backend::renderer::gles::{GlesRenderer, GlesTarget},
+    backend::{
+        egl::{
+            EGLError, display::EGLDisplayHandle, ffi, native::EGLNativeSurface, wrap_egl_call_ptr,
+        },
+        renderer::gles::{GlesRenderer, GlesTarget},
+    },
     delegate_compositor, delegate_output,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{
@@ -14,6 +19,7 @@ use smithay::{
     },
 };
 use tracing::info;
+use wayland_egl::WlEglSurface;
 
 use crate::compositor::{
     APP_ID,

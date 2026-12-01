@@ -59,8 +59,11 @@ impl App {
         handle.insert_source(
             Generic::new(display, Interest::READ, Mode::Level),
             |_, display, app: &mut Self| {
-                unsafe { display.get_mut().dispatch_clients(&mut app.guest)? };
+                let display = unsafe { display.get_mut() };
+                display.dispatch_clients(&mut app.guest)?;
                 app.pump();
+                // todo: check if this is necessary?
+                display.flush_clients()?;
                 Ok(PostAction::Continue)
             },
         )?;
