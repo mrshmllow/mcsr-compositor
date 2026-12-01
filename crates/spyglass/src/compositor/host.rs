@@ -25,6 +25,7 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
+use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{
     wp::{
         alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
@@ -256,7 +257,15 @@ impl Host {
         self.window.phase = Phase::Showing;
     }
 
-    fn on_toplevel_configure(&mut self, width: i32, height: i32) {
+    fn on_toplevel_configure(&mut self, width: i32, height: i32, states: Vec<u8>) {
+        let states: Vec<State> = states
+            .chunks_exact(4)
+            .filter_map(|chunk| {
+                let raw = u32::from_ne_bytes(chunk.try_into().unwrap());
+                State::try_from(raw).ok()
+            })
+            .collect();
+
         let base = self
             .window
             .pending
@@ -271,6 +280,8 @@ impl Host {
             width: if width > 0 { width } else { base.width },
             height: if height > 0 { height } else { base.height },
         });
+
+        self.events.push(HostEvent::State(states));
     }
 
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
@@ -412,10 +423,14 @@ impl Dispatch<XdgToplevel, ()> for Host {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => {
-                state.on_toplevel_configure(width, height);
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                state.on_toplevel_configure(width, height, states);
             }
-            // xdg_toplevel::Event::Close => state.running = false,
+            xdg_toplevel::Event::Close => state.events.push(HostEvent::Close),
             _ => {}
         }
     }

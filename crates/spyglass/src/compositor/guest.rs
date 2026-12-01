@@ -1,7 +1,17 @@
 use smithay::{
     backend::renderer::gles::{GlesRenderer, GlesTarget},
+    delegate_compositor, delegate_output,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::wayland_server::{
+        Client, DisplayHandle,
+        backend::{ClientData, ClientId, DisconnectReason},
+        protocol::wl_surface::WlSurface,
+    },
     utils::Transform,
+    wayland::{
+        compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        output::OutputHandler,
+    },
 };
 use tracing::info;
 
@@ -13,16 +23,20 @@ use crate::compositor::{
 
 /// the inner guest, minecraf
 pub struct Guest {
+    pub(crate) display: DisplayHandle,
+
     output: Output,
     requests: Vec<GuestRequest>,
 
     size: Size,
     scale: i32,
     refresh: i32,
+
+    compositor_state: CompositorState,
 }
 
 impl Guest {
-    pub(crate) fn new() -> anyhow::Result<Self> {
+    pub(crate) fn new(display: DisplayHandle) -> anyhow::Result<Self> {
         let mode = Mode {
             size: (1, 1).into(),
             refresh: 0,
@@ -46,6 +60,7 @@ impl Guest {
         output.set_preferred(mode);
 
         Ok(Self {
+            display: display.clone(),
             requests: Vec::new(),
             output,
             refresh: 0,
@@ -54,6 +69,7 @@ impl Guest {
                 height: 1,
             },
             scale: 1,
+            compositor_state: CompositorState::new::<Self>(&display),
         })
     }
 
@@ -92,6 +108,12 @@ impl Guest {
                 self.scale = info.scale.max(1);
                 self.apply_mode();
             }
+            HostEvent::Close => {
+                info!("should close");
+            }
+            HostEvent::State(states) => {
+                info!(states = ?states, "got states");
+            }
         }
     }
 
@@ -105,5 +127,40 @@ impl Guest {
 
     pub(crate) fn send_frames(&mut self) {
         todo!()
+    }
+}
+
+impl OutputHandler for Guest {}
+
+impl CompositorHandler for Guest {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        &client
+            .get_data::<ServerClient>()
+            .expect("all clients are created with `ServerClient` data")
+            .compositor_state
+    }
+
+    fn commit(&mut self, _surface: &WlSurface) {}
+}
+
+delegate_output!(Guest);
+delegate_compositor!(Guest);
+
+pub struct ServerClient {
+    pub(crate) pid: Option<i32>,
+    pub(crate) compositor_state: CompositorClientState,
+}
+
+impl ClientData for ServerClient {
+    fn initialized(&self, id: ClientId) {
+        info!(?id, pid = self.pid, "new connection");
+    }
+
+    fn disconnected(&self, id: ClientId, _reason: DisconnectReason) {
+        info!(?id, pid = self.pid, "connection ended");
     }
 }

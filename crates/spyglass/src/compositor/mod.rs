@@ -6,6 +6,7 @@ mod host;
 use calloop::EventLoop;
 use rgb::Rgba;
 use smithay::reexports::wayland_server::Display;
+use tracing::info;
 use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::{app::App, guest::Guest, host::Host};
@@ -23,7 +24,7 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     let qh = queue.handle();
 
     let display: Display<Guest> = Display::new()?;
-    let guest = Guest::new()?;
+    let guest = Guest::new(display.handle())?;
 
     let bg_colour = Rgba {
         r: config.initial.background.r,
@@ -37,7 +38,8 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
 
     let mut app = App { host, guest };
 
-    app.insert(display, queue, handle)?;
+    let socket_name = app.init(display, queue, handle)?;
+    info!(socket = ?socket_name, "started server");
 
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
 

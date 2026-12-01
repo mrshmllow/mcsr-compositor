@@ -1,10 +1,19 @@
+use std::{ffi::OsString, os::unix::net::UnixStream, sync::Arc};
+
+use anyhow::Context;
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
-use smithay::reexports::wayland_server::Display;
+use rustix::net::sockopt::socket_peercred;
+use smithay::{
+    reexports::wayland_server::Display,
+    wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
+};
+use tracing::error;
 use wayland_client::EventQueue;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use crate::compositor::{
-    guest::Guest,
+    guest::{Guest, ServerClient},
     host::{Host, OutputInfo, Size},
 };
 
@@ -14,6 +23,9 @@ pub enum HostEvent {
     Resize(Size),
     /// Changed output
     Output(OutputInfo),
+    State(Vec<State>),
+    /// XdgToplevel Close Event
+    Close,
 }
 
 /// guest -> host events (minecraft -> outer window)
@@ -27,12 +39,12 @@ pub struct App {
 impl App {
     pub(crate) const fn after_dispatch(&mut self) {}
 
-    pub(crate) fn insert(
+    pub(crate) fn init(
         &self,
         display: Display<Guest>,
         queue: EventQueue<Host>,
         handle: LoopHandle<Self>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<OsString> {
         handle.insert_source(
             WaylandSource::new(self.host.connection.clone(), queue),
             |(), queue, app: &mut Self| {
@@ -53,7 +65,27 @@ impl App {
             },
         )?;
 
-        Ok(())
+        let socket =
+            ListeningSocketSource::new_auto().context("failed to create a listening socket")?;
+        let socket_name = socket.socket_name().to_owned();
+
+        handle
+            .insert_source(socket, |client: UnixStream, (), state| {
+                let pid = socket_peercred(&client)
+                    .ok()
+                    .map(|cred| cred.pid.as_raw_pid());
+                let data = Arc::new(ServerClient {
+                    pid,
+                    compositor_state: CompositorClientState::default(),
+                });
+
+                if let Err(err) = state.guest.display.insert_client(client, data) {
+                    error!("failed to insert wayland client: {err}");
+                }
+            })
+            .context("failed to register the listening socket")?;
+
+        Ok(socket_name)
     }
 
     pub(crate) fn pump(&mut self) {
