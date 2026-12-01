@@ -1,4 +1,4 @@
-package comp:config@0.1.0;
+package spyglass:config@0.1.0;
 
 interface types {
     record mirror-dim {

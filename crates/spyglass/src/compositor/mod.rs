@@ -11,7 +11,7 @@ use wayland_client::{Connection, globals::registry_queue_init};
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 
-pub const APP_ID: &str = "leahwall";
+pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
 pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {

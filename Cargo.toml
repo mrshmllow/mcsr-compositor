@@ -1,12 +1,12 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
-members = ["crates/backend-kdl", "crates/backend-lua", "crates/comp"]
+members = ["crates/backend-kdl", "crates/backend-lua", "crates/spyglass"]
 resolver = "2"
 package.edition = "2024"
 package.version = "0.1.0"
 
 [workspace.metadata.crane]
-name = "comp"
+name = "spyglass"
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }

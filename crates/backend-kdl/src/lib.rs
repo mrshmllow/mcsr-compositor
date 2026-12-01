@@ -5,7 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::comp::config::types::Rgba;
+use crate::spyglass::config::types::Rgba;
 
 wit_bindgen::generate!({
     world: "backend",
@@ -76,8 +76,8 @@ impl Guest for Component {
         todo!()
     }
 
-    fn tick() -> ::core::result::Result<comp::config::types::Scene, _rt::String> {
-        Ok(comp::config::types::Scene {
+    fn tick() -> ::core::result::Result<spyglass::config::types::Scene, _rt::String> {
+        Ok(spyglass::config::types::Scene {
             mirrors: Vec::new(),
         })
     }

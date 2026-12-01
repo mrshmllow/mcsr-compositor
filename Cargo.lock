@@ -319,27 +319,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
-name = "comp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "calloop",
- "calloop-wayland-source",
- "clap",
- "rgb",
- "rustix 1.1.6",
- "smithay",
- "tracing",
- "tracing-subscriber",
- "wasmtime",
- "wasmtime-wasi",
- "wayland-client",
- "wayland-egl",
- "wayland-protocols",
- "xdg",
-]
-
-[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1945,6 +1924,27 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spyglass"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "calloop",
+ "calloop-wayland-source",
+ "clap",
+ "rgb",
+ "rustix 1.1.6",
+ "smithay",
+ "tracing",
+ "tracing-subscriber",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wayland-client",
+ "wayland-egl",
+ "wayland-protocols",
+ "xdg",
 ]
 
 [[package]]

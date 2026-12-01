@@ -36,8 +36,8 @@ impl WasiView for MyState {
     }
 }
 
-impl comp::config::host::Host for ConfigEngine {
-    fn set(&mut self, _key: String, _value: comp::config::host::Value) {
+impl spyglass::config::host::Host for ConfigEngine {
+    fn set(&mut self, _key: String, _value: spyglass::config::host::Value) {
         // self.config.insert(key, value);
     }
 
@@ -57,7 +57,7 @@ impl ConfigEngine {
 
     #[instrument(ret)]
     pub(crate) fn get_ensure_user_config_directory() -> anyhow::Result<PathBuf> {
-        let xdg_dirs = xdg::BaseDirectories::with_prefix("mcsr-compositor");
+        let xdg_dirs = xdg::BaseDirectories::with_prefix("spyglass");
         let config_dir = xdg_dirs.get_config_home().context("could not get HOME")?;
         std::fs::create_dir_all(&config_dir).context("creating config directory")?;
 
@@ -90,10 +90,10 @@ impl ConfigEngine {
 
         let instance = linker.instantiate(&mut store, &component)?;
 
-        let tick_func: TypedFunc<(), (Result<comp::config::types::Scene, String>,)> =
+        let tick_func: TypedFunc<(), (Result<spyglass::config::types::Scene, String>,)> =
             instance.get_typed_func(&mut store, "tick")?;
 
-        let init_func: TypedFunc<(), (Result<comp::config::types::Initial, String>,)> =
+        let init_func: TypedFunc<(), (Result<spyglass::config::types::Initial, String>,)> =
             instance.get_typed_func(&mut store, "init")?;
 
         let result = init_func
@@ -114,7 +114,7 @@ impl ConfigEngine {
     pub(crate) fn tick(
         &mut self,
     ) -> Result<
-        (std::result::Result<comp::config::types::Scene, std::string::String>,),
+        (std::result::Result<spyglass::config::types::Scene, std::string::String>,),
         wasmtime::Error,
     > {
         self.tick_func.call(&mut self.store, ())

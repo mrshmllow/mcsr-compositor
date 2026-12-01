@@ -10,7 +10,7 @@ struct Component;
 impl Guest for Component {
     fn init() -> ::core::result::Result<Initial, _rt::String> {
         Ok(Initial {
-            background: comp::config::types::Rgba {
+            background: spyglass::config::types::Rgba {
                 r: 50,
                 g: 168,
                 b: 82,
@@ -23,7 +23,7 @@ impl Guest for Component {
         todo!()
     }
 
-    fn tick() -> ::core::result::Result<comp::config::types::Scene, _rt::String> {
+    fn tick() -> ::core::result::Result<spyglass::config::types::Scene, _rt::String> {
         let lua = Lua::new();
         let globals = lua.globals();
 

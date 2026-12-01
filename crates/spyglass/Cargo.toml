@@ -1,6 +1,6 @@
 #:schema https://json.schemastore.org/cargo.json
 [package]
-name = "comp"
+name = "spyglass"
 edition.workspace = true
 version.workspace = true
 

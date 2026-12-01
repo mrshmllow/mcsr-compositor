@@ -19,7 +19,6 @@
       git-hooks,
       treefmt-nix,
       crane,
-      fenix,
       ...
     }:
     flake-parts.lib.mkFlake { inherit inputs; } {

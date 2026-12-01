@@ -196,12 +196,8 @@ impl Host {
 
         let shm = bind::<WlShm>(&globals, &qh)?;
         let single_pixel_buffer_manager = bind::<WpSinglePixelBufferManagerV1>(&globals, &qh).ok();
-        let background = colour_buffer_new(
-            single_pixel_buffer_manager.as_ref(),
-            &shm,
-            &qh,
-            bg_colour,
-        )?;
+        let background =
+            colour_buffer_new(single_pixel_buffer_manager.as_ref(), &shm, &qh, bg_colour)?;
 
         Ok(Self {
             events: Vec::new(),
@@ -384,7 +380,7 @@ fn colour_buffer_new(
         return Ok(OwnedBuffer(buffer));
     }
 
-    let fd = memfd_create("leahwall-shm", MemfdFlags::CLOEXEC)?;
+    let fd = memfd_create("spyglass-shm", MemfdFlags::CLOEXEC)?;
     let mut file = File::from(fd);
     // Argb8888 is a little-endian 0xAARRGGBB word
     file.write_all(&[premult.b, premult.g, premult.r, premult.a])?;
