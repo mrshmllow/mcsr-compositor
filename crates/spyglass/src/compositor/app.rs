@@ -24,12 +24,12 @@ pub enum HostEvent {
     /// Changed output
     Output(OutputInfo),
     State(Vec<State>),
-    /// XdgToplevel Close Event
+    /// `XdgToplevel` Close Event
     Close,
 }
 
 /// guest -> host events (minecraft -> outer window)
-pub enum GuestRequest {}
+pub type GuestRequest = !;
 
 pub struct App {
     pub(crate) host: Host,
@@ -37,13 +37,14 @@ pub struct App {
 }
 
 impl App {
+    #[expect(clippy::unused_self)]
     pub(crate) const fn after_dispatch(&mut self) {}
 
     pub(crate) fn init(
         &self,
         display: Display<Guest>,
         queue: EventQueue<Host>,
-        handle: LoopHandle<Self>,
+        handle: &LoopHandle<Self>,
     ) -> anyhow::Result<OsString> {
         handle.insert_source(
             WaylandSource::new(self.host.connection.clone(), queue),
@@ -95,8 +96,8 @@ impl App {
         for ev in self.host.drain_events() {
             self.guest.handle(ev);
         }
-        for req in self.guest.drain_requests() {
-            self.host.apply(req);
+        for _req in self.guest.drain_requests() {
+            // self.host.apply(req);
         }
 
         if self.host.wants_frame() {

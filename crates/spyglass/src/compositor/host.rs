@@ -11,7 +11,7 @@ use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
 use smithay::utils::{Physical, Rectangle, Transform};
-use tracing::{debug, error, info};
+use tracing::{debug, error};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_surface;
 use wayland_client::{
@@ -46,7 +46,7 @@ use wayland_protocols::{
     xdg::{
         decoration::zv1::client::{
             zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
-            zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
+            zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
         },
         shell::client::{
             xdg_surface::{self, XdgSurface},
@@ -56,11 +56,7 @@ use wayland_protocols::{
     },
 };
 
-use crate::compositor::{
-    APP_ID,
-    app::{GuestRequest, HostEvent},
-    colour::premultiply,
-};
+use crate::compositor::{APP_ID, app::HostEvent, colour::premultiply};
 
 trait Global: Proxy + 'static {
     const MIN_VERSION: u32 = 1;
@@ -125,10 +121,10 @@ pub enum Phase {
     Mapped { size: Size },
 }
 
-struct HostWindow {
-    pub xdg_surface: XdgSurface,
-    pub xdg_toplevel: XdgToplevel,
-    pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
+pub struct HostWindow {
+    // pub xdg_surface: XdgSurface,
+    // pub xdg_toplevel: XdgToplevel,
+    // pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     // last acked size
     pub pending: Option<Size>,
@@ -144,12 +140,10 @@ pub struct Host {
     pub dirty: bool,
 
     pub connection: Connection,
-    pub qh: QueueHandle<Self>,
-    pub host_surface: WlSurface,
+    pub surface: WlSurface,
 
     pub viewport: WpViewport,
-    pub tearing_control: Option<WpTearingControlV1>,
-
+    // pub tearing_control: Option<WpTearingControlV1>,
     bg_colour: Rgba<u8>,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
@@ -160,40 +154,40 @@ pub struct Host {
 
 impl Host {
     pub(crate) fn new(
-        globals: GlobalList,
-        qh: QueueHandle<Self>,
+        globals: &GlobalList,
+        qh: &QueueHandle<Self>,
         conn: Connection,
         bg_colour: Rgba<u8>,
     ) -> anyhow::Result<Self> {
-        let compositor = bind::<WlCompositor>(&globals, &qh)?;
-        let host_surface = compositor.create_surface(&qh, ());
+        let compositor = bind::<WlCompositor>(globals, qh)?;
+        let host_surface = compositor.create_surface(qh, ());
 
-        let viewporter = bind::<WpViewporter>(&globals, &qh)?;
-        let viewport = viewporter.get_viewport(&host_surface, &qh, ());
+        let viewporter = bind::<WpViewporter>(globals, qh)?;
+        let viewport = viewporter.get_viewport(&host_surface, qh, ());
 
-        let tearing_control = bind::<WpTearingControlManagerV1>(&globals, &qh)
-            .ok()
-            .map(|manager| {
-                let control = manager.get_tearing_control(&host_surface, &qh, ());
-                control.set_presentation_hint(
-                    wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::PresentationHint::Vsync,
-                );
-                control
-            });
+        // let tearing_control = bind::<WpTearingControlManagerV1>(globals, qh)
+        //     .ok()
+        //     .map(|manager| {
+        //         let control = manager.get_tearing_control(&host_surface, qh, ());
+        //         control.set_presentation_hint(
+        //             wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::PresentationHint::Vsync,
+        //         );
+        //         control
+        //     });
 
-        let xdg_wm_base = bind::<XdgWmBase>(&globals, &qh)?;
-        let xdg_surface = xdg_wm_base.get_xdg_surface(&host_surface, &qh, ());
-        let xdg_toplevel = xdg_surface.get_toplevel(&qh, ());
+        let xdg_wm_base = bind::<XdgWmBase>(globals, qh)?;
+        let xdg_surface = xdg_wm_base.get_xdg_surface(&host_surface, qh, ());
+        let xdg_toplevel = xdg_surface.get_toplevel(qh, ());
 
         xdg_toplevel.set_title(APP_ID.to_string());
         xdg_toplevel.set_app_id(APP_ID.to_string());
 
-        let xdg_decoration_manager = bind::<ZxdgDecorationManagerV1>(&globals, &qh).ok();
-        let xdg_decoration = xdg_decoration_manager.as_ref().map(|manager| {
-            let decoration = manager.get_toplevel_decoration(&xdg_toplevel, &qh, ());
-            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-            decoration
-        });
+        // let xdg_decoration_manager = bind::<ZxdgDecorationManagerV1>(globals, qh).ok();
+        // let xdg_decoration = xdg_decoration_manager.as_ref().map(|manager| {
+        //     let decoration = manager.get_toplevel_decoration(&xdg_toplevel, qh, ());
+        //     decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        //     decoration
+        // });
 
         let registry = globals.registry();
         let mut outputs = HashMap::new();
@@ -205,7 +199,7 @@ impl Host {
 
             let info = Arc::new(Mutex::new(OutputInfo::default()));
             outputs.insert(
-                bind_output(registry, global.name, global.version, &qh, info.clone()),
+                bind_output(registry, global.name, global.version, qh, &info),
                 info,
             );
         }
@@ -215,19 +209,18 @@ impl Host {
             window: HostWindow {
                 pending: None,
                 phase: Phase::Created,
-                xdg_surface,
-                xdg_toplevel,
-                xdg_decoration,
+                // xdg_surface,
+                // xdg_toplevel,
+                // xdg_decoration,
             },
             connection: conn,
-            qh,
-            host_surface,
+            surface: host_surface,
             dirty: false,
             frame_pending: false,
             outputs,
             entered_output: None,
             viewport,
-            tearing_control,
+            // tearing_control,
             bg_colour,
             presenter: None,
         })
@@ -240,17 +233,19 @@ impl Host {
     pub(crate) fn show(&mut self) {
         debug_assert_eq!(self.window.phase, Phase::Created);
 
-        self.host_surface.attach(None, 0, 0);
-        self.host_surface.commit();
+        self.surface.attach(None, 0, 0);
+        self.surface.commit();
 
         self.window.phase = Phase::Showing;
     }
 
-    fn on_toplevel_configure(&mut self, width: i32, height: i32, states: Vec<u8>) {
+    fn on_toplevel_configure(&mut self, width: i32, height: i32, states: &[u8]) {
         let states: Vec<State> = states
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter_map(|chunk| {
-                let raw = u32::from_ne_bytes(chunk.try_into().unwrap());
+                let raw = u32::from_ne_bytes(*chunk);
                 State::try_from(raw).ok()
             })
             .collect();
@@ -316,7 +311,7 @@ impl Host {
             self.present(|_, _| {});
         }
 
-        self.host_surface.commit();
+        self.surface.commit();
     }
 
     fn output_changed(&mut self, output: &WlOutput) {
@@ -335,7 +330,7 @@ impl Host {
     }
 
     pub(crate) fn create_presenter(&self, size: Size) -> anyhow::Result<HostPresenter> {
-        let egl_window = WlEglSurface::new(self.host_surface.id(), size.width, size.height)?;
+        let egl_window = WlEglSurface::new(self.surface.id(), size.width, size.height)?;
 
         let wl_display = self.connection.backend().display_ptr().cast();
         let egl_display = unsafe { EGLDisplay::new(WaylandNativeDisplay(wl_display))? };
@@ -367,13 +362,9 @@ impl Host {
         })
     }
 
-    fn request_redraw(&mut self) {
-        todo!()
-    }
-
-    pub(crate) fn apply(&mut self, _req: GuestRequest) {
-        todo!()
-    }
+    // pub(crate) fn apply(&self, _req: GuestRequest) {
+    //     todo!()
+    // }
 
     pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
         let Phase::Mapped { size } = self.window.phase else {
@@ -473,7 +464,7 @@ impl Dispatch<XdgToplevel, ()> for Host {
                 height,
                 states,
             } => {
-                state.on_toplevel_configure(width, height, states);
+                state.on_toplevel_configure(width, height, &states);
             }
             xdg_toplevel::Event::Close => state.events.push(HostEvent::Close),
             _ => {}
@@ -514,10 +505,9 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
             } if interface == WlOutput::interface().name => {
                 let info = Arc::new(Mutex::new(OutputInfo::default()));
 
-                state.outputs.insert(
-                    bind_output(registry, name, version, qh, Arc::clone(&info)),
-                    info,
-                );
+                state
+                    .outputs
+                    .insert(bind_output(registry, name, version, qh, &info), info);
 
                 debug!("hotplugged WlOutput");
             }
@@ -566,14 +556,14 @@ fn bind_output(
     name: u32,
     version: u32,
     qh: &QueueHandle<Host>,
-    info: Arc<Mutex<OutputInfo>>,
+    info: &Arc<Mutex<OutputInfo>>,
 ) -> WlOutput {
     registry.bind(
         name,
         // require minimum of wl_output v4 for name and description
         version.min(4),
         qh,
-        Arc::clone(&info),
+        Arc::clone(info),
     )
 }
 

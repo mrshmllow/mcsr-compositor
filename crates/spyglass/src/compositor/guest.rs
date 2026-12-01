@@ -1,10 +1,5 @@
 use smithay::{
-    backend::{
-        egl::{
-            EGLError, display::EGLDisplayHandle, ffi, native::EGLNativeSurface, wrap_egl_call_ptr,
-        },
-        renderer::gles::{GlesRenderer, GlesTarget},
-    },
+    backend::renderer::gles::{GlesRenderer, GlesTarget},
     delegate_compositor, delegate_output,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{
@@ -19,7 +14,6 @@ use smithay::{
     },
 };
 use tracing::info;
-use wayland_egl::WlEglSurface;
 
 use crate::compositor::{
     APP_ID,
@@ -42,7 +36,7 @@ pub struct Guest {
 }
 
 impl Guest {
-    pub(crate) fn new(display: DisplayHandle) -> anyhow::Result<Self> {
+    pub(crate) fn new(display: &DisplayHandle) -> Self {
         let mode = Mode {
             size: (1, 1).into(),
             refresh: 0,
@@ -65,7 +59,7 @@ impl Guest {
         );
         output.set_preferred(mode);
 
-        Ok(Self {
+        Self {
             display: display.clone(),
             requests: Vec::new(),
             output,
@@ -75,8 +69,8 @@ impl Guest {
                 height: 1,
             },
             scale: 1,
-            compositor_state: CompositorState::new::<Self>(&display),
-        })
+            compositor_state: CompositorState::new::<Self>(display),
+        }
     }
 
     fn apply_mode(&self) {
@@ -127,11 +121,11 @@ impl Guest {
         std::mem::take(&mut self.requests)
     }
 
-    pub(crate) fn render(&mut self, _r: &mut GlesRenderer, _target: &mut GlesTarget) {
+    pub(crate) fn render(&self, _r: &mut GlesRenderer, _target: &mut GlesTarget) {
         todo!()
     }
 
-    pub(crate) fn send_frames(&mut self) {
+    pub(crate) fn send_frames(&self) {
         todo!()
     }
 }

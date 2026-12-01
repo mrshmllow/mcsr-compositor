@@ -24,7 +24,7 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     let qh = queue.handle();
 
     let display: Display<Guest> = Display::new()?;
-    let guest = Guest::new(display.handle())?;
+    let guest = Guest::new(&display.handle());
 
     let bg_colour = Rgba {
         r: config.initial.background.r,
@@ -33,12 +33,12 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
         a: config.initial.background.a,
     };
 
-    let mut host = Host::new(globals, qh, conn, bg_colour)?;
+    let mut host = Host::new(&globals, &qh, conn, bg_colour)?;
     host.show();
 
     let mut app = App { host, guest };
 
-    let socket_name = app.init(display, queue, handle)?;
+    let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");
 
     event_loop.run(None, &mut app, app::App::after_dispatch)?;

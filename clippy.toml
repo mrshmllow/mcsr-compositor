@@ -1,0 +1,1 @@
+ignore-interior-mutability = ["wayland_client::protocol::wl_output::WlOutput"]
