@@ -14,7 +14,7 @@ use crate::config::ConfigEngine;
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
-pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
+pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -39,7 +39,7 @@ pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
 
     app.insert(display, queue, handle)?;
 
-    event_loop.run(None, &mut app, |app| app.after_dispatch())?;
+    event_loop.run(None, &mut app, app::App::after_dispatch)?;
 
     Ok(())
 }
