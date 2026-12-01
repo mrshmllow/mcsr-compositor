@@ -1,32 +1,28 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::{ffi::c_void, sync::Arc};
-use std::{fs::File, io::Write, os::fd::AsFd};
 
 use rgb::Rgba;
-use rustix::fs::{MemfdFlags, memfd_create};
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
-use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
+use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
-use tracing::{debug, error};
+use smithay::utils::{Physical, Rectangle, Transform};
+use tracing::{debug, error, info};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_surface;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     globals::{GlobalList, GlobalListContents},
     protocol::{
-        wl_buffer::WlBuffer,
         wl_compositor::WlCompositor,
         wl_data_device_manager::WlDataDeviceManager,
         wl_pointer,
         wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
-        wl_shm::{self, WlShm},
-        wl_shm_pool::WlShmPool,
         wl_subcompositor::WlSubcompositor,
         wl_surface::WlSurface,
     },
@@ -41,7 +37,6 @@ use wayland_protocols::{
         linux_drm_syncobj::v1::client::wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
         pointer_constraints::zv1::client::zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
         relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
-        single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
         tearing_control::v1::client::{
             wp_tearing_control_manager_v1::WpTearingControlManagerV1,
             wp_tearing_control_v1::WpTearingControlV1,
@@ -64,14 +59,13 @@ use wayland_protocols::{
 use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
-    colour::{premultiply, widen_colour},
+    colour::premultiply,
 };
 
 trait Global: Proxy + 'static {
     const MIN_VERSION: u32 = 1;
 }
 
-impl Global for WlShm {}
 impl Global for WlSeat {
     const MIN_VERSION: u32 = wl_pointer::REQ_RELEASE_SINCE;
 }
@@ -97,18 +91,8 @@ impl Global for WpAlphaModifierV1 {}
 impl Global for WlOutput {}
 impl Global for WpCursorShapeManagerV1 {}
 impl Global for WpLinuxDrmSyncobjManagerV1 {}
-impl Global for WpSinglePixelBufferManagerV1 {}
 impl Global for WpTearingControlManagerV1 {}
 impl Global for ZxdgDecorationManagerV1 {}
-
-#[derive(Debug)]
-pub struct OwnedBuffer(WlBuffer);
-
-impl Drop for OwnedBuffer {
-    fn drop(&mut self) {
-        self.0.destroy();
-    }
-}
 
 #[derive(Debug, Eq, PartialEq, Clone, Default, Copy)]
 pub struct Size {
@@ -166,7 +150,7 @@ pub struct Host {
     pub viewport: WpViewport,
     pub tearing_control: Option<WpTearingControlV1>,
 
-    pub background: OwnedBuffer,
+    bg_colour: Rgba<u8>,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
     pub entered_output: Option<WlOutput>,
@@ -211,11 +195,6 @@ impl Host {
             decoration
         });
 
-        let shm = bind::<WlShm>(&globals, &qh)?;
-        let single_pixel_buffer_manager = bind::<WpSinglePixelBufferManagerV1>(&globals, &qh).ok();
-        let background =
-            colour_buffer_new(single_pixel_buffer_manager.as_ref(), &shm, &qh, bg_colour)?;
-
         let registry = globals.registry();
         let mut outputs = HashMap::new();
 
@@ -249,7 +228,7 @@ impl Host {
             entered_output: None,
             viewport,
             tearing_control,
-            background,
+            bg_colour,
             presenter: None,
         })
     }
@@ -315,11 +294,6 @@ impl Host {
             _ => None,
         };
 
-        if self.window.phase == Phase::Showing {
-            self.host_surface.attach(Some(&self.background.0), 0, 0);
-            tracing::info!(?size, "host window mapped");
-        }
-
         self.window.phase = Phase::Mapped { size };
 
         match self.presenter.as_mut() {
@@ -337,6 +311,9 @@ impl Host {
 
         if previous != Some(size) {
             self.events.push(HostEvent::Resize(size));
+
+            // paint the background so the surface has something to show
+            self.present(|_, _| {});
         }
 
         self.host_surface.commit();
@@ -398,7 +375,22 @@ impl Host {
         todo!()
     }
 
-    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {}
+    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
+        let Phase::Mapped { size } = self.window.phase else {
+            return;
+        };
+
+        let Some(presenter) = self.presenter.as_mut() else {
+            return;
+        };
+
+        if let Err(err) = presenter.draw(size, self.bg_colour, draw) {
+            error!(error = ?err, "failed to present frame");
+            return;
+        }
+
+        self.dirty = false;
+    }
 
     pub(crate) const fn wants_frame(&self) -> bool {
         matches!(self.window.phase, Phase::Mapped { .. }) && !self.frame_pending && self.dirty
@@ -557,54 +549,6 @@ impl Dispatch<WlSurface, ()> for Host {
     }
 }
 
-pub fn create_bg_buffers(
-    single_pixel_buffer_manager: Option<&WpSinglePixelBufferManagerV1>,
-    shm: &WlShm,
-    qh: &QueueHandle<Host>,
-    bg_colour: Rgba<u8>,
-) -> anyhow::Result<(OwnedBuffer, OwnedBuffer)> {
-    let tree = colour_buffer_new(single_pixel_buffer_manager, shm, qh, Rgba::default())?;
-
-    let background = colour_buffer_new(single_pixel_buffer_manager, shm, qh, bg_colour)?;
-
-    Ok((tree, background))
-}
-
-fn colour_buffer_new(
-    single_pixel_buffer_manager: Option<&WpSinglePixelBufferManagerV1>,
-    shm: &WlShm,
-    qh: &QueueHandle<Host>,
-    colour: Rgba<u8>,
-) -> anyhow::Result<OwnedBuffer> {
-    let premult = premultiply(colour);
-
-    if let Some(manager) = single_pixel_buffer_manager.as_ref() {
-        let premultiplied = widen_colour(premult);
-
-        let buffer = manager.create_u32_rgba_buffer(
-            premultiplied.r,
-            premultiplied.g,
-            premultiplied.b,
-            premultiplied.a,
-            qh,
-            (),
-        );
-
-        return Ok(OwnedBuffer(buffer));
-    }
-
-    let fd = memfd_create("spyglass-shm", MemfdFlags::CLOEXEC)?;
-    let mut file = File::from(fd);
-    // Argb8888 is a little-endian 0xAARRGGBB word
-    file.write_all(&[premult.b, premult.g, premult.r, premult.a])?;
-
-    let pool = shm.create_pool(file.as_fd(), 4, qh, ());
-    let buffer = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, qh, ());
-    pool.destroy();
-
-    Ok(OwnedBuffer(buffer))
-}
-
 fn bind<I>(globals: &GlobalList, qh: &QueueHandle<Host>) -> anyhow::Result<I>
 where
     I: Proxy + 'static + Global,
@@ -633,11 +577,8 @@ fn bind_output(
     )
 }
 
-delegate_noop!(Host: ignore WlBuffer);
-
 delegate_noop!(Host: WlCompositor);
 delegate_noop!(Host: WlDataDeviceManager);
-delegate_noop!(Host: ignore WlShm);
 delegate_noop!(Host: WlSubcompositor);
 delegate_noop!(Host: WpViewporter);
 delegate_noop!(Host: WpViewport);
@@ -648,12 +589,10 @@ delegate_noop!(Host: ZwpRelativePointerManagerV1);
 delegate_noop!(Host: WpAlphaModifierV1);
 delegate_noop!(Host: WpCursorShapeManagerV1);
 delegate_noop!(Host: WpLinuxDrmSyncobjManagerV1);
-delegate_noop!(Host: WpSinglePixelBufferManagerV1);
 delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZwpLinuxDmabufV1);
 
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
-delegate_noop!(Host: WlShmPool);
 
 impl Dispatch<XdgWmBase, ()> for Host {
     fn event(
@@ -714,6 +653,45 @@ impl HostPresenter {
     pub fn resize(&self, width: i32, height: i32) {
         self.egl_surface.resize(width, height, 0, 0);
     }
+
+    fn draw(
+        &mut self,
+        size: Size,
+        bg_colour: Rgba<u8>,
+        draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget),
+    ) -> anyhow::Result<()> {
+        let Self {
+            egl_surface,
+            renderer,
+        } = self;
+
+        let size = smithay::utils::Size::<i32, Physical>::from((size.width, size.height));
+        let mut target = renderer.bind(egl_surface)?;
+
+        {
+            let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
+            frame.clear(to_color(bg_colour), &[Rectangle::from_size(size)])?;
+            drop(frame.finish()?);
+        }
+
+        draw(renderer, &mut target);
+
+        drop(target);
+        egl_surface.swap_buffers(None)?;
+
+        Ok(())
+    }
+}
+
+fn to_color(colour: Rgba<u8>) -> Color32F {
+    let colour = premultiply(colour);
+
+    Color32F::new(
+        f32::from(colour.r) / 255.0,
+        f32::from(colour.g) / 255.0,
+        f32::from(colour.b) / 255.0,
+        f32::from(colour.a) / 255.0,
+    )
 }
 
 struct WaylandNativeDisplay(*mut c_void);
