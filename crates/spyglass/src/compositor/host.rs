@@ -3,9 +3,12 @@ use std::sync::Mutex;
 use std::{ffi::c_void, sync::Arc};
 
 use rgb::Rgba;
+use smithay::backend::allocator::format::FormatSet;
+use smithay::backend::egl::EGLDevice;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
+use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
 use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
@@ -219,6 +222,14 @@ impl Host {
             bg_colour,
             presenter,
         })
+    }
+
+    pub(crate) fn dmabuf_formats(&self) -> FormatSet {
+        self.presenter.renderer.dmabuf_formats()
+    }
+
+    pub(crate) const fn main_device(&self) -> Option<u64> {
+        self.presenter.main_device
     }
 
     pub(crate) fn drain_events(&mut self) -> Vec<HostEvent> {
@@ -583,6 +594,8 @@ unsafe impl EGLNativeSurface for WlEglWindow {
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlesRenderer,
+    /// device the renderer allocates on
+    pub(crate) main_device: Option<u64>,
 }
 
 impl HostPresenter {
@@ -611,11 +624,18 @@ impl HostPresenter {
             )?
         };
 
+        // the device dmabufs must be allocated on for multigpu systems
+        let main_device = EGLDevice::device_for_display(&egl_display)
+            .ok()
+            .and_then(|device| device.try_get_render_node().ok().flatten())
+            .map(|node| node.dev_id());
+
         let renderer = unsafe { GlesRenderer::new(context)? };
 
         Ok(Self {
             egl_surface,
             renderer,
+            main_device,
         })
     }
 
@@ -632,6 +652,7 @@ impl HostPresenter {
         let Self {
             egl_surface,
             renderer,
+            main_device: _,
         } = self;
 
         let size = size.to_physical(Scale::from(1));
