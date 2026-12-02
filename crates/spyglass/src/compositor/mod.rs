@@ -3,6 +3,9 @@ mod colour;
 mod guest;
 mod host;
 
+use std::process::{Command, Stdio};
+
+use anyhow::Context;
 use calloop::EventLoop;
 use rgb::Rgba;
 use smithay::reexports::wayland_server::Display;
@@ -15,7 +18,7 @@ use crate::config::ConfigEngine;
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
-pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
+pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -40,10 +43,32 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     )?;
     host.show();
 
+    let (first, rest) = arguments
+        .split_first()
+        .context("wrap did not have enough arguments")?;
+
     let mut app = App { host, guest };
 
     let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");
+
+    info!(?arguments);
+
+    let mut child = Command::new(first)
+        .args(rest)
+        .stdin(Stdio::inherit())
+        .env("WAYLAND_DISPLAY", socket_name)
+        .spawn()?;
+
+    let (ping, ping_source) = calloop::ping::make_ping()?;
+    let signal = event_loop.get_signal();
+    handle.insert_source(ping_source, move |(), (), _| signal.stop())?;
+
+    std::thread::spawn(move || {
+        let status = child.wait();
+        info!(?status, "wrapped process exited");
+        ping.ping();
+    });
 
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
 
