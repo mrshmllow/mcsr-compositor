@@ -219,7 +219,7 @@ impl Guest {
     }
 
     #[expect(clippy::cast_possible_truncation)]
-    #[instrument(skip(self))]
+    #[instrument(skip_all)]
     pub(crate) fn render(&self, r: &mut GlesRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
             debug!("no buffer");
