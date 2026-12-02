@@ -10,7 +10,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
 use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
-use smithay::utils::{Physical, Rectangle, Transform};
+use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
 use tracing::{debug, error};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_surface;
@@ -90,12 +90,6 @@ impl Global for WpLinuxDrmSyncobjManagerV1 {}
 impl Global for WpTearingControlManagerV1 {}
 impl Global for ZxdgDecorationManagerV1 {}
 
-#[derive(Debug, Eq, PartialEq, Clone, Default, Copy)]
-pub struct Size {
-    pub(crate) width: i32 = 640,
-    pub(crate) height: i32 = 480,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct OutputInfo {
     pub scale: i32,
@@ -107,8 +101,7 @@ pub struct OutputInfo {
     pub description: Option<String>,
     pub make: String,
     pub model: String,
-    pub physical_width: i32,
-    pub physical_height: i32,
+    pub physical: Size<i32, Physical>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -118,7 +111,7 @@ pub enum Phase {
     /// bufferless commit sent, waiting for the first configure
     Showing,
     /// window is visible
-    Mapped { size: Size },
+    Mapped { size: Size<i32, Logical> },
 }
 
 pub struct HostWindow {
@@ -127,7 +120,7 @@ pub struct HostWindow {
     // pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     // last acked size
-    pub pending: Option<Size>,
+    pub pending: Option<Size<i32, Logical>>,
 
     pub phase: Phase,
 }
@@ -262,10 +255,10 @@ impl Host {
             })
             .unwrap_or_default();
 
-        self.window.pending = Some(Size {
-            width: if width > 0 { width } else { base.width },
-            height: if height > 0 { height } else { base.height },
-        });
+        self.window.pending = Some(Size::new(
+            if width > 0 { width } else { base.w },
+            if height > 0 { height } else { base.h },
+        ));
 
         self.events.push(HostEvent::State(states));
     }
@@ -282,8 +275,8 @@ impl Host {
             })
             .unwrap_or_default();
 
-        xdg_surface.set_window_geometry(0, 0, size.width, size.height);
-        self.viewport.set_destination(size.width, size.height);
+        xdg_surface.set_window_geometry(0, 0, size.w, size.h);
+        self.viewport.set_destination(size.w, size.h);
         xdg_surface.ack_configure(serial);
 
         let previous = match self.window.phase {
@@ -293,7 +286,7 @@ impl Host {
 
         self.window.phase = Phase::Mapped { size };
 
-        self.presenter.resize(size.width, size.height);
+        self.presenter.resize(size.w, size.h);
 
         if previous != Some(size) {
             self.events.push(HostEvent::Resize(size));
@@ -363,8 +356,7 @@ impl Dispatch<WlOutput, Arc<Mutex<OutputInfo>>> for Host {
                 transform,
                 ..
             } => {
-                info.physical_width = physical_width;
-                info.physical_height = physical_height;
+                info.physical = Size::new(physical_width, physical_height);
                 info.subpixel = subpixel.into_result().ok();
                 info.make = make;
                 info.model = model;
@@ -633,7 +625,7 @@ impl HostPresenter {
 
     fn draw(
         &mut self,
-        size: Size,
+        size: Size<i32, Logical>,
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget),
     ) -> anyhow::Result<()> {
@@ -642,7 +634,7 @@ impl HostPresenter {
             renderer,
         } = self;
 
-        let size = smithay::utils::Size::<i32, Physical>::from((size.width, size.height));
+        let size = size.to_physical(Scale::from(1));
         let mut target = renderer.bind(egl_surface)?;
 
         {

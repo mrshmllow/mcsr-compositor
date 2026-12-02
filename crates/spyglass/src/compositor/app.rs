@@ -6,6 +6,7 @@ use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
+    utils::{Logical, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::error;
@@ -14,13 +15,13 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use crate::compositor::{
     guest::{Guest, ServerClient},
-    host::{Host, OutputInfo, Size},
+    host::{Host, OutputInfo},
 };
 
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
     /// Host window resized
-    Resize(Size),
+    Resize(Size<i32, Logical>),
     /// Changed output
     Output(OutputInfo),
     State(Vec<State>),

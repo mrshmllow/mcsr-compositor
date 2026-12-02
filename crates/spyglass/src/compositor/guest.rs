@@ -2,13 +2,13 @@ use smithay::{
     backend::renderer::gles::{GlesRenderer, GlesTarget},
     delegate_compositor, delegate_output, delegate_shm, delegate_xdg_shell,
     input::{SeatHandler, SeatState},
-    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
         Client, DisplayHandle,
         backend::{ClientData, ClientId, DisconnectReason},
         protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
     },
-    utils::{Logical, Transform},
+    utils::{Logical, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
@@ -24,7 +24,6 @@ use tracing::info;
 use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
-    host::Size,
 };
 
 /// the inner guest, minecraf
@@ -34,8 +33,8 @@ pub struct Guest {
     output: Output,
     requests: Vec<GuestRequest>,
 
-    size: Size,
-    scale: i32,
+    size: Size<i32, Logical>,
+    scale: smithay::output::Scale,
     refresh: i32,
 
     compositor_state: CompositorState,
@@ -46,7 +45,7 @@ pub struct Guest {
     buffer: Option<WlBuffer>,
     top_level: Option<ToplevelSurface>,
 
-    last_configured_size: Option<Size>,
+    last_configured_size: Option<Size<i32, Logical>>,
 }
 
 impl Guest {
@@ -68,7 +67,7 @@ impl Guest {
         output.change_current_state(
             Some(mode),
             Some(Transform::Normal),
-            Some(Scale::Integer(1)),
+            Some(smithay::output::Scale::Integer(1)),
             Some((0, 0).into()),
         );
         output.set_preferred(mode);
@@ -83,11 +82,8 @@ impl Guest {
             requests: Vec::new(),
             output,
             refresh: 0,
-            size: Size {
-                width: 1,
-                height: 1,
-            },
-            scale: 1,
+            size: Size::new(1, 1),
+            scale: smithay::output::Scale::Integer(1),
             compositor_state: CompositorState::new::<Self>(display),
             xdg_shell_state,
             seat_state,
@@ -99,17 +95,17 @@ impl Guest {
     }
 
     fn apply_mode(&self) {
-        let scale = self.scale.max(1);
+        let scale = self.scale.integer_scale();
 
         let mode = Mode {
-            size: (self.size.width * scale, self.size.height * scale).into(),
+            size: (self.size.w * scale, self.size.h * scale).into(),
             refresh: self.refresh,
         };
 
         self.output.change_current_state(
             Some(mode),
             Some(Transform::Normal),
-            Some(Scale::Integer(1)),
+            Some(smithay::output::Scale::Integer(1)),
             Some((0, 0).into()),
         );
         self.output.set_preferred(mode);
@@ -130,7 +126,7 @@ impl Guest {
 
                 info!(info = ?info, "got new output info");
 
-                self.scale = info.scale.max(1);
+                self.scale = smithay::output::Scale::Integer(info.scale);
                 self.apply_mode();
             }
             HostEvent::Close => {
@@ -166,7 +162,7 @@ impl Guest {
 
         self.last_configured_size = Some(self.size);
 
-        let size = smithay::utils::Size::<i32, Logical>::from((self.size.width, self.size.height));
+        let size = smithay::utils::Size::<i32, Logical>::from((self.size.w, self.size.h));
 
         top_level.with_pending_state(|state| {
             state.size = Some(size);
