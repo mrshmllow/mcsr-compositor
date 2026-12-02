@@ -5,7 +5,7 @@ use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
         renderer::{
-            Frame, ImportAll, ImportDma, Renderer, buffer_dimensions,
+            Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
         },
     },
@@ -22,7 +22,7 @@ use smithay::{
             wl_surface::WlSurface,
         },
     },
-    utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
+    utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -53,7 +53,6 @@ pub struct Guest {
     requests: Vec<GuestRequest>,
 
     size: Size<i32, Logical>,
-    scale: smithay::output::Scale,
     refresh: i32,
 
     start: Instant,
@@ -133,7 +132,6 @@ impl Guest {
             refresh: 0,
             start: Instant::now(),
             size: Size::new(1, 1),
-            scale: smithay::output::Scale::Integer(1),
             compositor_state: CompositorState::new::<Self>(display),
             xdg_shell_state,
             seat_state,
@@ -150,19 +148,13 @@ impl Guest {
     }
 
     fn apply_mode(&self) {
-        let scale = self.scale.integer_scale();
-
         let mode = Mode {
-            size: (self.size.w * scale, self.size.h * scale).into(),
+            size: Size::<i32, Physical>::from((self.size.w, self.size.h)),
             refresh: self.refresh,
         };
 
-        self.output.change_current_state(
-            Some(mode),
-            Some(Transform::Normal),
-            Some(smithay::output::Scale::Integer(1)),
-            Some((0, 0).into()),
-        );
+        self.output
+            .change_current_state(Some(mode), None, None, None);
         self.output.set_preferred(mode);
     }
 
@@ -171,6 +163,7 @@ impl Guest {
             HostEvent::Resize(size) => {
                 self.size = size;
                 self.apply_mode();
+                self.configure_top_level();
             }
             HostEvent::Output(info) => {
                 if let Some(mode) = info.mode
@@ -181,7 +174,6 @@ impl Guest {
 
                 info!(info = ?info, "got new output info");
 
-                self.scale = smithay::output::Scale::Integer(info.scale);
                 self.apply_mode();
             }
             HostEvent::Close => {
@@ -218,7 +210,6 @@ impl Guest {
         }
     }
 
-    #[expect(clippy::cast_possible_truncation)]
     #[instrument(skip_all)]
     pub(crate) fn render(&self, r: &mut GlesRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
@@ -233,9 +224,8 @@ impl Guest {
 
         let damage = [Rectangle::<i32, Buffer>::from_size(size)];
 
-        let output = self
-            .size
-            .to_physical(smithay::utils::Scale::from(self.scale.integer_scale()));
+        let target_size = target.size();
+        let output = Size::<i32, Physical>::from((target_size.w, target_size.h));
 
         let Some(Ok(texture)) = r.import_buffer(buffer, None, &damage) else {
             error!("failed to import buffer");
@@ -250,16 +240,7 @@ impl Guest {
             }
         };
 
-        let scale = f64::min(
-            f64::from(output.w) / f64::from(size.w),
-            f64::from(output.h) / f64::from(size.h),
-        );
-        let dst_width = (f64::from(size.w) * scale) as i32;
-        let dst_height = (f64::from(size.h) * scale) as i32;
-        let dst = Rectangle::<i32, Physical>::new(
-            Point::<i32, Physical>::new((output.w - dst_width) / 2, (output.h - dst_height) / 2),
-            smithay::utils::Size::<i32, Physical>::from((dst_width, dst_height)),
-        );
+        let dst = Rectangle::<i32, Physical>::from_size(output);
         let src = Rectangle::<i32, Buffer>::from_size(size).to_f64();
 
         if let Err(err) = Frame::render_texture_from_to(

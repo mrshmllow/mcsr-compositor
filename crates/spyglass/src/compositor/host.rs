@@ -284,7 +284,7 @@ impl Host {
             } else {
                 None
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| Size::new(640, 480));
 
         xdg_surface.set_window_geometry(0, 0, size.w, size.h);
         self.viewport.set_destination(size.w, size.h);
