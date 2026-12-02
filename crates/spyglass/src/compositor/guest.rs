@@ -2,7 +2,7 @@ use smithay::{
     backend::{
         allocator::dmabuf::Dmabuf,
         renderer::{
-            ImportDma,
+            Frame, ImportAll, ImportDma, Renderer, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
         },
     },
@@ -14,7 +14,7 @@ use smithay::{
         backend::{ClientData, ClientId, DisconnectReason},
         protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
     },
-    utils::{Logical, Size, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
@@ -26,7 +26,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::{error, info, instrument};
+use tracing::{debug, error, info, instrument};
 
 use crate::compositor::{
     APP_ID,
@@ -178,8 +178,65 @@ impl Guest {
         }
     }
 
-    pub(crate) fn render(&self, _r: &mut GlesRenderer, _target: &mut GlesTarget) {
-        todo!()
+    #[instrument(skip(self))]
+    pub(crate) fn render(&self, r: &mut GlesRenderer, target: &mut GlesTarget) {
+        let Some(ref buffer) = self.buffer else {
+            debug!("no buffer");
+            return;
+        };
+
+        let Some(size) = buffer_dimensions(&buffer) else {
+            error!("buffer has no size");
+            return;
+        };
+
+        let damage = [Rectangle::<i32, Buffer>::from_size(size)];
+
+        let output = self
+            .size
+            .to_physical(smithay::utils::Scale::from(self.scale.integer_scale()));
+
+        let Some(Ok(texture)) = r.import_buffer(&buffer, None, &damage) else {
+            error!("failed to import buffer");
+            return;
+        };
+
+        let mut frame = match r.render(target, output, Transform::Flipped180) {
+            Ok(frame) => frame,
+            Err(err) => {
+                error!(?err, "failed to start guest frame");
+                return;
+            }
+        };
+
+        let scale = f64::min(
+            f64::from(output.w) / f64::from(size.w),
+            f64::from(output.h) / f64::from(size.h),
+        );
+        let dst_width = (f64::from(size.w) * scale) as i32;
+        let dst_height = (f64::from(size.h) * scale) as i32;
+        let dst = Rectangle::<i32, Physical>::new(
+            Point::<i32, Physical>::new((output.w - dst_width) / 2, (output.h - dst_height) / 2),
+            smithay::utils::Size::<i32, Physical>::from((dst_width, dst_height)),
+        );
+        let src = Rectangle::<i32, Buffer>::from_size(size).to_f64();
+
+        if let Err(err) = Frame::render_texture_from_to(
+            &mut frame,
+            &texture,
+            src,
+            dst,
+            &[dst],
+            &[],
+            Transform::Normal,
+            1.0,
+        ) {
+            error!(?err, "failed to render buffer");
+        }
+
+        if let Err(err) = frame.finish() {
+            error!(?err, "failed to finish frame");
+        }
     }
 
     pub(crate) fn send_frames(&self) {
