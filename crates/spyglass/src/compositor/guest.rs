@@ -23,11 +23,15 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::{
         buffer::BufferHandler,
-        compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        compositor::{
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+            SurfaceAttributes, get_role, with_states,
+        },
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+            PopupSurface, PositionerState, ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgShellHandler,
+            XdgShellState,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -59,6 +63,7 @@ pub struct Guest {
     dmabuf_global: Option<DmabufGlobal>,
 
     buffer: Option<WlBuffer>,
+    surface: Option<WlSurface>,
     top_level: Option<ToplevelSurface>,
 
     last_configured_size: Option<Size<i32, Logical>>,
@@ -129,6 +134,7 @@ impl Guest {
             seat_state,
             shm_state,
             buffer: None,
+            surface: None,
             top_level: None,
             last_configured_size: None,
             dmabuf_state,
@@ -350,7 +356,35 @@ impl CompositorHandler for Guest {
             .compositor_state
     }
 
-    fn commit(&mut self, _surface: &WlSurface) {}
+    fn commit(&mut self, surface: &WlSurface) {
+        if get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
+            return;
+        }
+
+        let assignment = with_states(surface, |states| {
+            let mut cached = states.cached_state.get::<SurfaceAttributes>();
+            cached.current().buffer.take()
+        });
+
+        match assignment {
+            Some(BufferAssignment::NewBuffer(buffer)) => {
+                if let Some(old) = self.buffer.replace(buffer) {
+                    old.release();
+                }
+
+                self.surface = Some(surface.clone());
+                self.dirty = true;
+            }
+            Some(BufferAssignment::Removed) => {
+                if let Some(old) = self.buffer.take() {
+                    old.release();
+                }
+
+                self.dirty = true;
+            }
+            None => {}
+        }
+    }
 }
 
 delegate_output!(Guest);
