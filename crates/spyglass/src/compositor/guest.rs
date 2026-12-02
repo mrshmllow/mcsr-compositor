@@ -1,18 +1,21 @@
 use smithay::{
     backend::renderer::gles::{GlesRenderer, GlesTarget},
-    delegate_compositor, delegate_output, delegate_shm,
+    delegate_compositor, delegate_output, delegate_shm, delegate_xdg_shell,
     input::{SeatHandler, SeatState},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{
         Client, DisplayHandle,
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+        protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
     },
-    utils::Transform,
+    utils::{Logical, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
         output::OutputHandler,
+        shell::xdg::{
+            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+        },
         shm::{ShmHandler, ShmState},
     },
 };
@@ -38,8 +41,12 @@ pub struct Guest {
     compositor_state: CompositorState,
     shm_state: ShmState,
     seat_state: SeatState<Self>,
+    xdg_shell_state: XdgShellState,
 
     buffer: Option<WlBuffer>,
+    top_level: Option<ToplevelSurface>,
+
+    last_configured_size: Option<Size>,
 }
 
 impl Guest {
@@ -69,6 +76,7 @@ impl Guest {
 
         let shm_state = ShmState::new::<Self>(display, []);
         let seat_state = SeatState::new();
+        let xdg_shell_state = XdgShellState::new::<Self>(display);
 
         Self {
             display: display.clone(),
@@ -81,9 +89,12 @@ impl Guest {
             },
             scale: 1,
             compositor_state: CompositorState::new::<Self>(display),
+            xdg_shell_state,
             seat_state,
             shm_state,
             buffer: None,
+            top_level: None,
+            last_configured_size: None,
         }
     }
 
@@ -142,6 +153,26 @@ impl Guest {
     pub(crate) fn send_frames(&self) {
         todo!()
     }
+
+    fn configure_top_level(&mut self) {
+        let Some(ref top_level) = self.top_level else {
+            return;
+        };
+
+        // don't reconfigure over and over again
+        if self.last_configured_size == Some(self.size) {
+            return;
+        }
+
+        self.last_configured_size = Some(self.size);
+
+        let size = smithay::utils::Size::<i32, Logical>::from((self.size.width, self.size.height));
+
+        top_level.with_pending_state(|state| {
+            state.size = Some(size);
+        });
+        top_level.send_configure();
+    }
 }
 
 impl ShmHandler for Guest {
@@ -189,6 +220,42 @@ impl CompositorHandler for Guest {
 
 delegate_output!(Guest);
 delegate_compositor!(Guest);
+
+impl XdgShellHandler for Guest {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        info!(top_level = ?surface, "new toplevel");
+        self.top_level = Some(surface);
+        self.configure_top_level();
+    }
+
+    fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {
+        // pass
+    }
+
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, _serial: smithay::utils::Serial) {
+        surface.send_popup_done();
+    }
+
+    fn reposition_request(
+        &mut self,
+        surface: PopupSurface,
+        _positioner: PositionerState,
+        token: u32,
+    ) {
+        surface.send_repositioned(token);
+    }
+
+    fn toplevel_destroyed(&mut self, _surface: ToplevelSurface) {
+        self.top_level = None;
+        self.last_configured_size = None;
+    }
+}
+
+delegate_xdg_shell!(Guest);
 
 pub struct ServerClient {
     pub(crate) pid: Option<i32>,
