@@ -1,6 +1,7 @@
 use smithay::{
     backend::renderer::gles::{GlesRenderer, GlesTarget},
     delegate_compositor, delegate_output, delegate_shm,
+    input::{SeatHandler, SeatState},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{
         Client, DisplayHandle,
@@ -36,6 +37,7 @@ pub struct Guest {
 
     compositor_state: CompositorState,
     shm_state: ShmState,
+    seat_state: SeatState<Self>,
 
     buffer: Option<WlBuffer>,
 }
@@ -66,6 +68,7 @@ impl Guest {
         output.create_global::<Self>(display);
 
         let shm_state = ShmState::new::<Self>(display, []);
+        let seat_state = SeatState::new();
 
         Self {
             display: display.clone(),
@@ -78,6 +81,7 @@ impl Guest {
             },
             scale: 1,
             compositor_state: CompositorState::new::<Self>(display),
+            seat_state,
             shm_state,
             buffer: None,
         }
@@ -153,6 +157,16 @@ impl BufferHandler for Guest {
         if self.buffer.as_ref() == Some(buffer) {
             self.buffer = None;
         }
+    }
+}
+
+impl SeatHandler for Guest {
+    type TouchFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type KeyboardFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut smithay::input::SeatState<Self> {
+        &mut self.seat_state
     }
 }
 
