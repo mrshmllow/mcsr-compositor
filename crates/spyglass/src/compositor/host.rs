@@ -149,21 +149,21 @@ pub struct Host {
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
     pub entered_output: Option<WlOutput>,
 
-    pub presenter: Option<HostPresenter>,
+    pub presenter: HostPresenter,
 }
 
 impl Host {
     pub(crate) fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
-        conn: Connection,
+        connection: Connection,
         bg_colour: Rgba<u8>,
     ) -> anyhow::Result<Self> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
-        let host_surface = compositor.create_surface(qh, ());
+        let surface = compositor.create_surface(qh, ());
 
         let viewporter = bind::<WpViewporter>(globals, qh)?;
-        let viewport = viewporter.get_viewport(&host_surface, qh, ());
+        let viewport = viewporter.get_viewport(&surface, qh, ());
 
         // let tearing_control = bind::<WpTearingControlManagerV1>(globals, qh)
         //     .ok()
@@ -176,7 +176,7 @@ impl Host {
         //     });
 
         let xdg_wm_base = bind::<XdgWmBase>(globals, qh)?;
-        let xdg_surface = xdg_wm_base.get_xdg_surface(&host_surface, qh, ());
+        let xdg_surface = xdg_wm_base.get_xdg_surface(&surface, qh, ());
         let xdg_toplevel = xdg_surface.get_toplevel(qh, ());
 
         xdg_toplevel.set_title(APP_ID.to_string());
@@ -204,6 +204,8 @@ impl Host {
             );
         }
 
+        let presenter = HostPresenter::new(&surface, &connection)?;
+
         Ok(Self {
             events: Vec::new(),
             window: HostWindow {
@@ -213,8 +215,8 @@ impl Host {
                 // xdg_toplevel,
                 // xdg_decoration,
             },
-            connection: conn,
-            surface: host_surface,
+            connection,
+            surface,
             dirty: false,
             frame_pending: false,
             outputs,
@@ -222,7 +224,7 @@ impl Host {
             viewport,
             // tearing_control,
             bg_colour,
-            presenter: None,
+            presenter,
         })
     }
 
@@ -291,18 +293,7 @@ impl Host {
 
         self.window.phase = Phase::Mapped { size };
 
-        match self.presenter.as_mut() {
-            None => match self.create_presenter(size) {
-                Ok(p) => self.presenter = Some(p),
-                Err(e) => {
-                    error!(error = ?e, "presenter");
-                    return;
-                }
-            },
-            Some(p) => {
-                p.resize(size.width, size.height);
-            }
-        }
+        self.presenter.resize(size.width, size.height);
 
         if previous != Some(size) {
             self.events.push(HostEvent::Resize(size));
@@ -329,39 +320,6 @@ impl Host {
         self.events.push(HostEvent::Output(info));
     }
 
-    pub(crate) fn create_presenter(&self, size: Size) -> anyhow::Result<HostPresenter> {
-        let egl_window = WlEglSurface::new(self.surface.id(), size.width, size.height)?;
-
-        let wl_display = self.connection.backend().display_ptr().cast();
-        let egl_display = unsafe { EGLDisplay::new(WaylandNativeDisplay(wl_display))? };
-
-        let context = EGLContext::new_with_config(
-            &egl_display,
-            smithay::backend::egl::context::GlAttributes {
-                version: (2, 0),
-                profile: None,
-                debug: false,
-                vsync: false,
-            },
-            smithay::backend::egl::context::PixelFormatRequirements::_8_bit(),
-        )?;
-        let egl_surface = unsafe {
-            EGLSurface::new(
-                &egl_display,
-                context.pixel_format().unwrap(),
-                context.config_id(),
-                WlEglWindow(egl_window),
-            )?
-        };
-
-        let renderer = unsafe { GlesRenderer::new(context)? };
-
-        Ok(HostPresenter {
-            egl_surface,
-            renderer,
-        })
-    }
-
     // pub(crate) fn apply(&self, _req: GuestRequest) {
     //     todo!()
     // }
@@ -371,11 +329,7 @@ impl Host {
             return;
         };
 
-        let Some(presenter) = self.presenter.as_mut() else {
-            return;
-        };
-
-        if let Err(err) = presenter.draw(size, self.bg_colour, draw) {
+        if let Err(err) = self.presenter.draw(size, self.bg_colour, draw) {
             error!(error = ?err, "failed to present frame");
             return;
         }
@@ -640,6 +594,39 @@ pub struct HostPresenter {
 }
 
 impl HostPresenter {
+    pub fn new(surface: &WlSurface, connection: &Connection) -> anyhow::Result<Self> {
+        let egl_window = WlEglSurface::new(surface.id(), 1, 1)?;
+
+        let wl_display = connection.backend().display_ptr().cast();
+        let egl_display = unsafe { EGLDisplay::new(WaylandNativeDisplay(wl_display))? };
+
+        let context = EGLContext::new_with_config(
+            &egl_display,
+            smithay::backend::egl::context::GlAttributes {
+                version: (2, 0),
+                profile: None,
+                debug: false,
+                vsync: false,
+            },
+            smithay::backend::egl::context::PixelFormatRequirements::_8_bit(),
+        )?;
+        let egl_surface = unsafe {
+            EGLSurface::new(
+                &egl_display,
+                context.pixel_format().unwrap(),
+                context.config_id(),
+                WlEglWindow(egl_window),
+            )?
+        };
+
+        let renderer = unsafe { GlesRenderer::new(context)? };
+
+        Ok(Self {
+            egl_surface,
+            renderer,
+        })
+    }
+
     pub fn resize(&self, width: i32, height: i32) {
         self.egl_surface.resize(width, height, 0, 0);
     }
