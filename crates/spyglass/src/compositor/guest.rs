@@ -38,7 +38,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::{debug, error, info, instrument, warn};
+use tracing::{debug, error, info, instrument, trace, warn};
 
 use crate::compositor::{
     APP_ID,
@@ -188,7 +188,7 @@ impl Guest {
                 info!("should close");
             }
             HostEvent::State(states) => {
-                info!(states = ?states, "got states");
+                trace!(states = ?states, "got states");
             }
         }
     }
