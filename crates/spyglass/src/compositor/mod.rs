@@ -24,7 +24,6 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     let qh = queue.handle();
 
     let display: Display<Guest> = Display::new()?;
-    let guest = Guest::new(&display.handle());
 
     let bg_colour = Rgba {
         r: config.initial.background.r,
@@ -34,6 +33,11 @@ pub fn run(config: &ConfigEngine, _arguments: &[String]) -> anyhow::Result<()> {
     };
 
     let mut host = Host::new(&globals, &qh, conn, bg_colour)?;
+    let guest = Guest::new(
+        &display.handle(),
+        &host.dmabuf_formats(),
+        host.main_device(),
+    )?;
     host.show();
 
     let mut app = App { host, guest };

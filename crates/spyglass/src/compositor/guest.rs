@@ -1,6 +1,7 @@
+use anyhow::Context;
 use smithay::{
     backend::{
-        allocator::dmabuf::Dmabuf,
+        allocator::{dmabuf::Dmabuf, format::FormatSet},
         renderer::{
             Frame, ImportAll, ImportDma, Renderer, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
@@ -23,7 +24,7 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
-        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -31,7 +32,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::{debug, error, info, instrument};
+use tracing::{debug, error, info, instrument, warn};
 
 use crate::compositor::{
     APP_ID,
@@ -54,6 +55,8 @@ pub struct Guest {
     seat_state: SeatState<Self>,
     xdg_shell_state: XdgShellState,
     dmabuf_state: DmabufState,
+    #[expect(dead_code)]
+    dmabuf_global: Option<DmabufGlobal>,
 
     buffer: Option<WlBuffer>,
     top_level: Option<ToplevelSurface>,
@@ -66,7 +69,11 @@ pub struct Guest {
 }
 
 impl Guest {
-    pub(crate) fn new(display: &DisplayHandle) -> Self {
+    pub(crate) fn new(
+        display: &DisplayHandle,
+        dmabuf_formats: &FormatSet,
+        main_device: Option<u64>,
+    ) -> anyhow::Result<Self> {
         let mode = Mode {
             size: (1, 1).into(),
             refresh: 0,
@@ -93,9 +100,24 @@ impl Guest {
         let shm_state = ShmState::new::<Self>(display, [Argb8888, Xrgb8888]);
         let seat_state = SeatState::new();
         let xdg_shell_state = XdgShellState::new::<Self>(display);
-        let dmabuf_state = DmabufState::new();
 
-        Self {
+        let mut dmabuf_state = DmabufState::new();
+        let dmabuf_global = if dmabuf_formats.indexset().is_empty() {
+            warn!(
+                "no dmabuf formats available from the host renderer, clients will fall back to shm"
+            );
+            None
+        } else {
+            let feedback =
+                // default the device to 0 if unknown
+                DmabufFeedbackBuilder::new(main_device.unwrap_or(0) as _, dmabuf_formats.iter().copied())
+                    .build()
+                    .context("failed to build dmabuf feedback")?;
+
+            Some(dmabuf_state.create_global_with_default_feedback::<Self>(display, &feedback))
+        };
+
+        Ok(Self {
             display: display.clone(),
             requests: Vec::new(),
             output,
@@ -110,9 +132,10 @@ impl Guest {
             top_level: None,
             last_configured_size: None,
             dmabuf_state,
+            dmabuf_global,
             pending_imports: Vec::new(),
             dirty: false,
-        }
+        })
     }
 
     fn apply_mode(&self) {
