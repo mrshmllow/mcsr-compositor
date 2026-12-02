@@ -58,6 +58,7 @@ impl Guest {
             Some((0, 0).into()),
         );
         output.set_preferred(mode);
+        output.create_global::<Self>(display);
 
         Self {
             display: display.clone(),
