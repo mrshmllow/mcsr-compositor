@@ -1,16 +1,18 @@
 use smithay::{
     backend::renderer::gles::{GlesRenderer, GlesTarget},
-    delegate_compositor, delegate_output,
+    delegate_compositor, delegate_output, delegate_shm,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_server::{
         Client, DisplayHandle,
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::wl_surface::WlSurface,
+        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
     },
     utils::Transform,
     wayland::{
+        buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
         output::OutputHandler,
+        shm::{ShmHandler, ShmState},
     },
 };
 use tracing::info;
@@ -33,6 +35,9 @@ pub struct Guest {
     refresh: i32,
 
     compositor_state: CompositorState,
+    shm_state: ShmState,
+
+    buffer: Option<WlBuffer>,
 }
 
 impl Guest {
@@ -60,6 +65,8 @@ impl Guest {
         output.set_preferred(mode);
         output.create_global::<Self>(display);
 
+        let shm_state = ShmState::new::<Self>(display, []);
+
         Self {
             display: display.clone(),
             requests: Vec::new(),
@@ -71,6 +78,8 @@ impl Guest {
             },
             scale: 1,
             compositor_state: CompositorState::new::<Self>(display),
+            shm_state,
+            buffer: None,
         }
     }
 
@@ -128,6 +137,22 @@ impl Guest {
 
     pub(crate) fn send_frames(&self) {
         todo!()
+    }
+}
+
+impl ShmHandler for Guest {
+    fn shm_state(&self) -> &smithay::wayland::shm::ShmState {
+        &self.shm_state
+    }
+}
+
+delegate_shm!(Guest);
+
+impl BufferHandler for Guest {
+    fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        if self.buffer.as_ref() == Some(buffer) {
+            self.buffer = None;
+        }
     }
 }
 
