@@ -212,6 +212,7 @@ impl Guest {
                 }
                 Err(err) => {
                     error!(?err, "dmabuf import failed");
+                    notifier.failed();
                 }
             }
         }
