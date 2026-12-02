@@ -1,6 +1,12 @@
 use smithay::{
-    backend::renderer::gles::{GlesRenderer, GlesTarget},
-    delegate_compositor, delegate_output, delegate_shm, delegate_xdg_shell,
+    backend::{
+        allocator::dmabuf::Dmabuf,
+        renderer::{
+            ImportDma,
+            gles::{GlesRenderer, GlesTarget},
+        },
+    },
+    delegate_compositor, delegate_dmabuf, delegate_output, delegate_shm, delegate_xdg_shell,
     input::{SeatHandler, SeatState},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -12,6 +18,7 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -19,7 +26,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::info;
+use tracing::{error, info, instrument};
 
 use crate::compositor::{
     APP_ID,
@@ -41,11 +48,16 @@ pub struct Guest {
     shm_state: ShmState,
     seat_state: SeatState<Self>,
     xdg_shell_state: XdgShellState,
+    dmabuf_state: DmabufState,
 
     buffer: Option<WlBuffer>,
     top_level: Option<ToplevelSurface>,
 
     last_configured_size: Option<Size<i32, Logical>>,
+
+    pending_imports: Vec<(Dmabuf, ImportNotifier)>,
+
+    dirty: bool,
 }
 
 impl Guest {
@@ -76,6 +88,7 @@ impl Guest {
         let shm_state = ShmState::new::<Self>(display, []);
         let seat_state = SeatState::new();
         let xdg_shell_state = XdgShellState::new::<Self>(display);
+        let dmabuf_state = DmabufState::new();
 
         Self {
             display: display.clone(),
@@ -91,6 +104,9 @@ impl Guest {
             buffer: None,
             top_level: None,
             last_configured_size: None,
+            dmabuf_state,
+            pending_imports: Vec::new(),
+            dirty: false,
         }
     }
 
@@ -142,6 +158,26 @@ impl Guest {
         std::mem::take(&mut self.requests)
     }
 
+    pub(crate) fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    #[instrument(skip(self))]
+    pub(crate) fn drain_imports(&mut self, renderer: &mut GlesRenderer) {
+        for (dmabuf, notifier) in std::mem::take(&mut self.pending_imports) {
+            match renderer.import_dmabuf(&dmabuf, None) {
+                Ok(_) => {
+                    if let Err(err) = notifier.successful::<Self>() {
+                        error!(?err, "client died while importing dmabuf");
+                    }
+                }
+                Err(err) => {
+                    error!(?err, "dmabuf import failed");
+                }
+            }
+        }
+    }
+
     pub(crate) fn render(&self, _r: &mut GlesRenderer, _target: &mut GlesTarget) {
         todo!()
     }
@@ -170,6 +206,23 @@ impl Guest {
         top_level.send_configure();
     }
 }
+
+impl DmabufHandler for Guest {
+    fn dmabuf_state(&mut self) -> &mut smithay::wayland::dmabuf::DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        self.pending_imports.push((dmabuf, notifier));
+    }
+}
+
+delegate_dmabuf!(Guest);
 
 impl ShmHandler for Guest {
     fn shm_state(&self) -> &smithay::wayland::shm::ShmState {

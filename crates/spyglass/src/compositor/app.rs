@@ -101,6 +101,13 @@ impl App {
             // self.host.apply(req);
         }
 
+        // answer pending dmabuf imports by draining them into our own renderer
+        self.guest.drain_imports(&mut self.host.presenter.renderer);
+
+        if self.guest.take_dirty() {
+            self.host.dirty = true;
+        }
+
         if self.host.wants_frame() {
             let guest = &mut self.guest;
             self.host.present(|r, t| guest.render(r, t));
