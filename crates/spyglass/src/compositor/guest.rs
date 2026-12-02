@@ -12,7 +12,12 @@ use smithay::{
     reexports::wayland_server::{
         Client, DisplayHandle,
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
+        protocol::{
+            wl_buffer::WlBuffer,
+            wl_seat::WlSeat,
+            wl_shm::Format::{Argb8888, Xrgb8888},
+            wl_surface::WlSurface,
+        },
     },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::{
@@ -85,7 +90,7 @@ impl Guest {
         output.set_preferred(mode);
         output.create_global::<Self>(display);
 
-        let shm_state = ShmState::new::<Self>(display, []);
+        let shm_state = ShmState::new::<Self>(display, [Argb8888, Xrgb8888]);
         let seat_state = SeatState::new();
         let xdg_shell_state = XdgShellState::new::<Self>(display);
         let dmabuf_state = DmabufState::new();
