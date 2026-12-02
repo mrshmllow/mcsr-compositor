@@ -183,6 +183,7 @@ impl Guest {
         }
     }
 
+    #[expect(clippy::cast_possible_truncation)]
     #[instrument(skip(self))]
     pub(crate) fn render(&self, r: &mut GlesRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
@@ -190,7 +191,7 @@ impl Guest {
             return;
         };
 
-        let Some(size) = buffer_dimensions(&buffer) else {
+        let Some(size) = buffer_dimensions(buffer) else {
             error!("buffer has no size");
             return;
         };
@@ -201,7 +202,7 @@ impl Guest {
             .size
             .to_physical(smithay::utils::Scale::from(self.scale.integer_scale()));
 
-        let Some(Ok(texture)) = r.import_buffer(&buffer, None, &damage) else {
+        let Some(Ok(texture)) = r.import_buffer(buffer, None, &damage) else {
             error!("failed to import buffer");
             return;
         };
