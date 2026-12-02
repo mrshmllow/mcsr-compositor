@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use anyhow::Context;
 use smithay::{
     backend::{
@@ -53,6 +55,8 @@ pub struct Guest {
     size: Size<i32, Logical>,
     scale: smithay::output::Scale,
     refresh: i32,
+
+    start: Instant,
 
     compositor_state: CompositorState,
     shm_state: ShmState,
@@ -127,6 +131,7 @@ impl Guest {
             requests: Vec::new(),
             output,
             refresh: 0,
+            start: Instant::now(),
             size: Size::new(1, 1),
             scale: smithay::output::Scale::Integer(1),
             compositor_state: CompositorState::new::<Self>(display),
@@ -275,7 +280,21 @@ impl Guest {
     }
 
     pub(crate) fn send_frames(&self) {
-        todo!()
+        let time = u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let Some(surface) = self.surface.as_ref() else {
+            return;
+        };
+
+        // drain frame callbacks
+        let callbacks = with_states(surface, |states| {
+            let mut cached = states.cached_state.get::<SurfaceAttributes>();
+            std::mem::take(&mut cached.current().frame_callbacks)
+        });
+
+        for callback in callbacks {
+            // mark callback as completed
+            callback.done(time);
+        }
     }
 
     fn configure_top_level(&mut self) {
