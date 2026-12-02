@@ -253,7 +253,7 @@ impl Host {
             } else {
                 None
             })
-            .unwrap_or_default();
+            .unwrap_or(Size::new(640, 480));
 
         self.window.pending = Some(Size::new(
             if width > 0 { width } else { base.w },
