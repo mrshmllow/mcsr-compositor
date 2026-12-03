@@ -4,7 +4,7 @@ use anyhow::Context;
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
-        input::{InputTime, KeyState, Keycode},
+        input::{ButtonState, InputTime, KeyState, Keycode},
         renderer::{
             Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
@@ -14,7 +14,7 @@ use smithay::{
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, KeyboardHandle, XkbConfig},
-        pointer::PointerHandle,
+        pointer::{ButtonEvent, MotionEvent, PointerHandle},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -27,7 +27,7 @@ use smithay::{
             wl_surface::WlSurface,
         },
     },
-    utils::{Buffer, Logical, Physical, Rectangle, SERIAL_COUNTER, Size, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -218,8 +218,7 @@ impl Guest {
 
                 info!(?serial, ?keycode, ?time, "sending");
 
-                let keyboard = self.keyboard_handle.clone();
-                keyboard.input(
+                self.keyboard_handle.clone().input(
                     self,
                     keycode,
                     keystate,
@@ -229,8 +228,11 @@ impl Guest {
                 );
             }
             HostEvent::KeyboardKeymap(keymap) => {
-                let keyboard = self.keyboard_handle.clone();
-                if let Err(err) = keyboard.set_keymap_from_string(self, keymap) {
+                if let Err(err) = self
+                    .keyboard_handle
+                    .clone()
+                    .set_keymap_from_string(self, keymap)
+                {
                     error!(?err, "failed to set keymap");
                 }
             }
@@ -243,10 +245,91 @@ impl Guest {
                 mods_locked,
                 group,
             } => {
-                let kb = self.keyboard_handle.clone();
-                kb.with_xkb_state(self, |mut ctx| {
-                    ctx.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
-                });
+                self.keyboard_handle
+                    .clone()
+                    .with_xkb_state(self, |mut ctx| {
+                        ctx.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
+                    });
+            }
+            HostEvent::PointerEnter {
+                surface_x,
+                surface_y,
+            } => {
+                let Some(surface) = self.surface.clone() else {
+                    return;
+                };
+                let pointer_handle = self.pointer_handle.clone();
+                let serial = SERIAL_COUNTER.next_serial();
+
+                pointer_handle.motion(
+                    self,
+                    Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
+                    &MotionEvent {
+                        location: Point::new(surface_x, surface_y),
+                        serial,
+                        time: InputTime::now(),
+                    },
+                );
+            }
+            HostEvent::PointerLeave => {
+                let pointer_handle = self.pointer_handle.clone();
+                let serial = SERIAL_COUNTER.next_serial();
+                pointer_handle.motion(
+                    self,
+                    None,
+                    &MotionEvent {
+                        location: Point::<f64, Logical>::new(0.0, 0.0),
+                        serial,
+                        time: InputTime::now(),
+                    },
+                );
+            }
+            HostEvent::PointerMotion {
+                time,
+                surface_x,
+                surface_y,
+            } => {
+                let pointer_handle = self.pointer_handle.clone();
+                let serial = SERIAL_COUNTER.next_serial();
+
+                let location = Point::<f64, Logical>::new(surface_x, surface_y);
+
+                pointer_handle.motion(
+                    self,
+                    self.surface.as_ref().cloned().map(|x| (x, location)),
+                    &MotionEvent {
+                        location,
+                        serial,
+                        time: InputTime::from_millis(time),
+                    },
+                );
+            }
+            HostEvent::PointerButton {
+                time,
+                button,
+                state,
+            } => {
+                let pointer_handle = self.pointer_handle.clone();
+                let serial = SERIAL_COUNTER.next_serial();
+                let state = match state {
+                    wayland_client::protocol::wl_pointer::ButtonState::Released => {
+                        ButtonState::Released
+                    }
+                    wayland_client::protocol::wl_pointer::ButtonState::Pressed => {
+                        ButtonState::Pressed
+                    }
+                    _ => todo!(),
+                };
+
+                pointer_handle.button(
+                    self,
+                    &ButtonEvent {
+                        serial,
+                        time: InputTime::from_millis(time),
+                        button,
+                        state,
+                    },
+                );
             }
         }
     }
@@ -438,8 +521,9 @@ impl CompositorHandler for Guest {
                 }
 
                 let serial = SERIAL_COUNTER.next_serial();
-                let keyboard = self.keyboard_handle.clone();
-                keyboard.set_focus(self, Some(surface.clone()), serial);
+                self.keyboard_handle
+                    .clone()
+                    .set_focus(self, Some(surface.clone()), serial);
 
                 self.surface = Some(surface.clone());
                 self.dirty = true;

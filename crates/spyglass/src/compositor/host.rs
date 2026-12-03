@@ -525,14 +525,64 @@ impl Dispatch<WlSeat, ()> for Host {
 
 impl Dispatch<WlPointer, ()> for Host {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &WlPointer,
-        _event: wl_pointer::Event,
+        event: wl_pointer::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // info!("Pointer event: {:?}", event);
+        match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface,
+                surface_x,
+                surface_y,
+            } => {
+                state.events.push(HostEvent::PointerEnter {
+                    surface_x,
+                    surface_y,
+                });
+            }
+            wl_pointer::Event::Leave { serial, surface } => {
+                state.events.push(HostEvent::PointerLeave);
+            }
+            wl_pointer::Event::Motion {
+                time,
+                surface_x,
+                surface_y,
+            } => {
+                state.events.push(HostEvent::PointerMotion {
+                    time,
+                    surface_x,
+                    surface_y,
+                });
+            }
+            wl_pointer::Event::Button {
+                time,
+                button,
+                state: WEnum::Value(button_state),
+                ..
+            } => {
+                state.events.push(HostEvent::PointerButton {
+                    time,
+                    button,
+                    state: button_state,
+                });
+            }
+            wl_pointer::Event::Axis { time, axis, value } => {}
+            wl_pointer::Event::Frame => {}
+            wl_pointer::Event::AxisSource { axis_source } => {}
+            wl_pointer::Event::AxisStop { time, axis } => {}
+            wl_pointer::Event::AxisDiscrete { axis, discrete } => {}
+            wl_pointer::Event::AxisValue120 { axis, value120 } => {}
+            wl_pointer::Event::AxisRelativeDirection { axis, direction } => {}
+            wl_pointer::Event::Warp {
+                surface_x,
+                surface_y,
+            } => {}
+            _ => {}
+        }
     }
 }
 

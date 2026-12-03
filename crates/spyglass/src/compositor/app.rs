@@ -10,7 +10,10 @@ use smithay::{
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::error;
-use wayland_client::{EventQueue, protocol::wl_keyboard::KeyState};
+use wayland_client::{
+    EventQueue,
+    protocol::{wl_keyboard::KeyState, wl_pointer::ButtonState},
+};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use crate::compositor::{
@@ -42,6 +45,22 @@ pub enum HostEvent {
         mods_latched: u32,
         mods_locked: u32,
         group: u32,
+    },
+
+    PointerEnter {
+        surface_x: f64,
+        surface_y: f64,
+    },
+    PointerLeave,
+    PointerMotion {
+        time: u32,
+        surface_x: f64,
+        surface_y: f64,
+    },
+    PointerButton {
+        time: u32,
+        button: u32,
+        state: ButtonState,
     },
 }
 
