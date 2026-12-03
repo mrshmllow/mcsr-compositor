@@ -1,48 +1,34 @@
+#![feature(default_field_values)]
+
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use crate::{
+    schema::{Colour, KdlConfig},
+    spyglass::config::types::Rgba,
+};
 
-use crate::spyglass::config::types::Rgba;
+mod schema;
 
 wit_bindgen::generate!({
     world: "backend",
     path: "../../wit",
 });
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
-struct Config {
-    background: Background,
-}
-
-#[derive(Deserialize, Serialize, Debug, PartialEq)]
-enum Background {
-    Colour { r: u8, g: u8, b: u8, a: u8 },
-}
-
-impl Default for Background {
-    fn default() -> Self {
-        Self::Colour {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        }
-    }
-}
-
 fn get_config_path() -> PathBuf {
     Path::new("/config/config.kdl").to_path_buf()
 }
 
-fn write_default_kdl() -> Result<Config, _rt::String> {
+fn write_default_kdl() -> Result<KdlConfig, _rt::String> {
     let path = get_config_path();
     fs::create_dir_all(path.parent().unwrap())
         .map_err(|err| format!("failed to create dir for default kdl config: {err}"))?;
 
-    let default = Config::default();
+    let default = KdlConfig {
+        ..Default::default()
+    };
     let kdl = kdl::se::to_string(&default).unwrap();
 
     fs::write(path, kdl).map_err(|err| format!("failed to write default kdl: {err}"))?;
@@ -56,7 +42,7 @@ impl Guest for Component {
     fn init() -> ::core::result::Result<Initial, _rt::String> {
         let config_path = get_config_path();
 
-        let config: Config = if config_path.exists() {
+        let config: KdlConfig = if config_path.exists() {
             let string = fs::read_to_string(&config_path)
                 .map_err(|err| format!("could not read config.kdl: {err}"))?;
 
@@ -65,7 +51,7 @@ impl Guest for Component {
             write_default_kdl()?
         };
 
-        let Background::Colour { r, g, b, a } = config.background;
+        let Colour::Rgba { r, g, b, a } = config.base.theme.background;
 
         Ok(Initial {
             background: Rgba { r, g, b, a },
