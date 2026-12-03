@@ -468,10 +468,11 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
         qh: &QueueHandle<Self>,
     ) {
         if let wl_registry::Event::Global {
-                name,
-                interface,
-                version,
-            } = event {
+            name,
+            interface,
+            version,
+        } = event
+        {
             info!(?interface, "got global");
             if interface == WlOutput::interface().name {
                 let info = Arc::new(Mutex::new(OutputInfo::default()));
@@ -502,8 +503,9 @@ impl Dispatch<WlSeat, ()> for Host {
         info!(?event, "hi");
 
         if let wl_seat::Event::Capabilities {
-                capabilities: WEnum::Value(capability),
-            } = event {
+            capabilities: WEnum::Value(capability),
+        } = event
+        {
             if capability.contains(wl_seat::Capability::Pointer) {
                 info!("replaced keyboard");
 

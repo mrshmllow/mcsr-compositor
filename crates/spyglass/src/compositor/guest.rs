@@ -9,7 +9,7 @@ use smithay::{
             gles::{GlesRenderer, GlesTarget},
         },
     },
-    delegate_compositor, delegate_dmabuf, delegate_output, delegate_shm, delegate_xdg_shell,
+    delegate_dispatch2,
     input::{SeatHandler, SeatState},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -31,6 +31,7 @@ use smithay::{
         },
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
+        pointer_constraints::PointerConstraintsHandler,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgShellHandler,
             XdgShellState,
@@ -94,6 +95,7 @@ impl Guest {
                 subpixel: Subpixel::Unknown,
                 make: APP_ID.to_owned(),
                 model: APP_ID.to_owned(),
+                serial_number: String::new(),
             },
         );
         output.change_current_state(
@@ -315,15 +317,11 @@ impl DmabufHandler for Guest {
     }
 }
 
-delegate_dmabuf!(Guest);
-
 impl ShmHandler for Guest {
     fn shm_state(&self) -> &smithay::wayland::shm::ShmState {
         &self.shm_state
     }
 }
-
-delegate_shm!(Guest);
 
 impl BufferHandler for Guest {
     fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
@@ -332,6 +330,8 @@ impl BufferHandler for Guest {
         }
     }
 }
+
+impl PointerConstraintsHandler for Guest {}
 
 impl SeatHandler for Guest {
     type TouchFocus = WlSurface;
@@ -388,9 +388,6 @@ impl CompositorHandler for Guest {
     }
 }
 
-delegate_output!(Guest);
-delegate_compositor!(Guest);
-
 impl XdgShellHandler for Guest {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
@@ -425,8 +422,6 @@ impl XdgShellHandler for Guest {
     }
 }
 
-delegate_xdg_shell!(Guest);
-
 pub struct ServerClient {
     pub(crate) pid: Option<i32>,
     pub(crate) compositor_state: CompositorClientState,
@@ -441,3 +436,5 @@ impl ClientData for ServerClient {
         info!(?id, pid = self.pid, "connection ended");
     }
 }
+
+delegate_dispatch2!(Guest);
