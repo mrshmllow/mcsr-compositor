@@ -14,9 +14,12 @@ use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
-use tracing::{debug, error};
+use tracing::{debug, error, info};
+use wayland_client::WEnum;
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
-use wayland_client::protocol::wl_surface;
+use wayland_client::protocol::wl_pointer::WlPointer;
+use wayland_client::protocol::{wl_seat, wl_surface};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     globals::{GlobalList, GlobalListContents},
@@ -146,6 +149,10 @@ pub struct Host {
     pub entered_output: Option<WlOutput>,
 
     pub presenter: HostPresenter,
+
+    pub seat: Option<WlSeat>,
+    pub pointer: Option<WlPointer>,
+    pub keyboard: Option<WlKeyboard>,
 }
 
 impl Host {
@@ -187,17 +194,21 @@ impl Host {
 
         let registry = globals.registry();
         let mut outputs = HashMap::new();
+        let mut seat = None;
 
         for global in globals.contents().clone_list() {
-            if global.interface != WlOutput::interface().name {
-                continue;
+            if global.interface == WlOutput::interface().name {
+                let info = Arc::new(Mutex::new(OutputInfo::default()));
+                outputs.insert(
+                    bind_output(registry, global.name, global.version, qh, &info),
+                    info,
+                );
             }
 
-            let info = Arc::new(Mutex::new(OutputInfo::default()));
-            outputs.insert(
-                bind_output(registry, global.name, global.version, qh, &info),
-                info,
-            );
+            if global.interface == WlSeat::interface().name {
+                seat =
+                    Some(registry.bind::<WlSeat, _, _>(global.name, global.version.min(1), qh, ()));
+            }
         }
 
         let presenter = HostPresenter::new(&surface, &connection)?;
@@ -221,6 +232,9 @@ impl Host {
             // tearing_control,
             bg_colour,
             presenter,
+            seat,
+            pointer: None,
+            keyboard: None,
         })
     }
 
@@ -453,13 +467,13 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        match event {
-            // todo: add global remove for outputs
-            wl_registry::Event::Global {
+        if let wl_registry::Event::Global {
                 name,
                 interface,
                 version,
-            } if interface == WlOutput::interface().name => {
+            } = event {
+            info!(?interface, "got global");
+            if interface == WlOutput::interface().name {
                 let info = Arc::new(Mutex::new(OutputInfo::default()));
 
                 state
@@ -467,9 +481,67 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
                     .insert(bind_output(registry, name, version, qh, &info), info);
 
                 debug!("hotplugged WlOutput");
+            } else if interface == WlSeat::interface().name {
+                let seat = registry.bind::<WlSeat, _, _>(name, version.min(1), qh, ());
+                info!(?seat, "hotswapped to new seat");
+                state.seat = Some(seat);
             }
-            _ => {}
         }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for Host {
+    fn event(
+        state: &mut Self,
+        proxy: &WlSeat,
+        event: <WlSeat as Proxy>::Event,
+        (): &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        info!(?event, "hi");
+
+        if let wl_seat::Event::Capabilities {
+                capabilities: WEnum::Value(capability),
+            } = event {
+            if capability.contains(wl_seat::Capability::Pointer) {
+                info!("replaced keyboard");
+
+                state.pointer = Some(proxy.get_pointer(qh, ()));
+            }
+
+            if capability.contains(wl_seat::Capability::Keyboard) {
+                info!("replaced keyboard");
+
+                state.keyboard = Some(proxy.get_keyboard(qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for Host {
+    fn event(
+        _: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        info!("Pointer event: {:?}", event);
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Host {
+    fn event(
+        _: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        info!("Keyboard event: {:?}", event);
     }
 }
 
