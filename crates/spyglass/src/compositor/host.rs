@@ -43,6 +43,7 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_
     self, ZwpLockedPointerV1,
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1;
+use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPointerWarpV1;
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{
     self, ZwpRelativePointerV1,
 };
@@ -108,6 +109,7 @@ impl Global for WpCursorShapeManagerV1 {}
 impl Global for WpLinuxDrmSyncobjManagerV1 {}
 impl Global for WpTearingControlManagerV1 {}
 impl Global for ZxdgDecorationManagerV1 {}
+impl Global for WpPointerWarpV1 {}
 
 #[derive(Debug, Clone, Default)]
 pub struct OutputInfo {
@@ -174,10 +176,13 @@ pub struct Host {
     cursor_shape_device: Option<WpCursorShapeDeviceV1>,
 
     latest_wl_pointer_enter_serial: Option<u32>,
+    latest_pointer_pos: Option<Point<f64, Logical>>,
 
     pointer_locked: bool,
     locked_pointer: Option<ZwpLockedPointerV1>,
     pointer_constraints: Option<ZwpPointerConstraintsV1>,
+    pub pointer_warp: Option<WpPointerWarpV1>,
+    pointer_pending_unlock: bool,
 
     qh: QueueHandle<Self>,
 }
@@ -243,6 +248,7 @@ impl Host {
         let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
         let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
         let cursor_shape_manager = bind::<WpCursorShapeManagerV1>(globals, qh)?;
+        let pointer_warp = bind::<WpPointerWarpV1>(globals, qh).ok();
 
         Ok(Self {
             events: Vec::new(),
@@ -275,6 +281,9 @@ impl Host {
             cursor_shape_device: None,
             qh: qh.clone(),
             latest_wl_pointer_enter_serial: None,
+            pointer_warp,
+            latest_pointer_pos: None,
+            pointer_pending_unlock: false,
         })
     }
 
@@ -381,8 +390,52 @@ impl Host {
     pub(crate) fn apply(&mut self, req: GuestRequest) {
         match req {
             GuestRequest::PointerLock(true) => self.lock_pointer(),
-            GuestRequest::PointerLock(false) => self.unlock_pointer(),
+            // unlocking is deferred until the end of the request batch
+            GuestRequest::PointerLock(false) => self.pointer_pending_unlock = true,
+            GuestRequest::PointerWarp(pos) => self.warp_pointer(pos),
         }
+    }
+
+    /// Applies an unlock deferred by [`Self::apply`].
+    ///
+    /// Minecraft requests an unlock and a pointer move hint right afterwards, so we need to batch
+    /// these two together otherwise [`Self::warp_pointer`] will fail to send a constraint position
+    /// hint.
+    pub(crate) fn flush_pending_unlock(&mut self) {
+        if !self.pointer_pending_unlock {
+            return;
+        }
+
+        self.pointer_pending_unlock = false;
+        self.unlock_pointer();
+    }
+
+    fn warp_pointer(&mut self, pos: Point<f64, Logical>) {
+        let Some(serial) = self.latest_wl_pointer_enter_serial else {
+            error!("could not warp pointer: no serial");
+            return;
+        };
+
+        let Some(ref pointer) = self.pointer else {
+            error!("could not warp pointer: no pointer");
+            return;
+        };
+
+        if let Some(ref warp) = self.pointer_warp {
+            debug!("warped via WpPointerWarpV1");
+            warp.warp_pointer(&self.surface, &pointer, pos.x, pos.y, serial);
+            return;
+        };
+
+        if let Some(ref lock) = self.locked_pointer {
+            debug!("warped via set_cursor_position_hint");
+            lock.set_cursor_position_hint(pos.x, pos.y);
+            // the cursor position hint does not send unless surface is commited
+            self.surface.commit();
+            return;
+        };
+
+        error!("could not warp pointer: no locked pointer");
     }
 
     fn hide_cursor(&self) {
@@ -415,6 +468,9 @@ impl Host {
     }
 
     fn lock_pointer(&mut self) {
+        // a re-lock cancels any deferred lock
+        self.pointer_pending_unlock = false;
+
         if self.pointer_locked || self.locked_pointer.is_none() {
             self.unlock_pointer();
         }
@@ -660,6 +716,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 ..
             } => {
                 state.latest_wl_pointer_enter_serial = Some(serial);
+                state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.events.push(HostEvent::PointerEnter {
                     surface_x,
                     surface_y,
@@ -673,6 +730,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 surface_x,
                 surface_y,
             } => {
+                state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.events.push(HostEvent::PointerMotion {
                     time,
                     surface_x,
@@ -922,7 +980,7 @@ delegate_noop!(Host: WpLinuxDrmSyncobjManagerV1);
 delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZwpLinuxDmabufV1);
 delegate_noop!(Host: WpCursorShapeDeviceV1);
-
+delegate_noop!(Host: WpPointerWarpV1);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 
 impl Dispatch<XdgWmBase, ()> for Host {

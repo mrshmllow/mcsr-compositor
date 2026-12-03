@@ -40,6 +40,7 @@ pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
         &display.handle(),
         &host.dmabuf_formats(),
         host.main_device(),
+        host.pointer_warp.is_some(),
     )?;
     host.show();
 

@@ -95,6 +95,7 @@ pub enum HostEvent {
 #[derive(Debug, Clone, Copy)]
 pub enum GuestRequest {
     PointerLock(bool),
+    PointerWarp(Point<f64, Logical>),
 }
 
 pub struct App {
@@ -165,6 +166,8 @@ impl App {
         for req in self.guest.drain_requests() {
             self.host.apply(req);
         }
+
+        self.host.flush_pending_unlock();
 
         // answer pending dmabuf imports by draining them into our own renderer
         self.guest.drain_imports(&mut self.host.presenter.renderer);

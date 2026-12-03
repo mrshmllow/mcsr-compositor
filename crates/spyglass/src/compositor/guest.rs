@@ -2,8 +2,9 @@ use std::time::Instant;
 
 use smithay::{
     input::pointer::RelativeMotionEvent,
-    wayland::pointer_constraints::{
-        ConstraintRemove, PointerConstraintsState, with_pointer_constraint,
+    wayland::{
+        pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
+        pointer_warp::{PointerWarpHandler, PointerWarpManager},
     },
 };
 
@@ -94,6 +95,8 @@ pub struct Guest {
     pointer_constraints_state: PointerConstraintsState,
     #[expect(dead_code)]
     relative_pointer_state: RelativePointerManagerState,
+    #[expect(dead_code)]
+    pointer_warp_manager: Option<PointerWarpManager>,
 
     buffer: Option<WlBuffer>,
     surface: Option<WlSurface>,
@@ -114,6 +117,7 @@ impl Guest {
         display: &DisplayHandle,
         dmabuf_formats: &FormatSet,
         main_device: Option<u64>,
+        advertise_pointer_warp: bool,
     ) -> anyhow::Result<Self> {
         let mode = Mode {
             size: (1, 1).into(),
@@ -168,6 +172,12 @@ impl Guest {
         let pointer_constraints_state = PointerConstraintsState::new::<Self>(display);
         let relative_pointer_state = RelativePointerManagerState::new::<Self>(display);
 
+        let pointer_warp_manager = if advertise_pointer_warp {
+            Some(PointerWarpManager::new::<Self>(display))
+        } else {
+            None
+        };
+
         Ok(Self {
             display: display.clone(),
             requests: Vec::new(),
@@ -195,6 +205,7 @@ impl Guest {
             relative_pointer_state,
             is_pointer_over: false,
             pointer_locked: false,
+            pointer_warp_manager,
         })
     }
 
@@ -246,8 +257,6 @@ impl Guest {
                         todo!()
                     }
                 };
-
-                info!(?serial, ?keycode, ?time, "sending");
 
                 self.keyboard_handle.clone().input(
                     self,
@@ -684,6 +693,15 @@ impl PointerConstraintsHandler for Guest {
             info!(?constraint_remove, "guest pointer constraint removed");
         }
     }
+
+    fn cursor_position_hint(
+        &mut self,
+        _surface: &WlSurface,
+        _pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+    ) {
+        self.requests.push(GuestRequest::PointerWarp(location));
+    }
 }
 
 impl SeatHandler for Guest {
@@ -743,6 +761,19 @@ impl CompositorHandler for Guest {
             }
             None => {}
         }
+    }
+}
+
+impl PointerWarpHandler for Guest {
+    // only ran if advertise_pointer_warp was passed to new and the manager was allocated
+    fn warp_pointer(
+        &mut self,
+        _surface: WlSurface,
+        _pointer: smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer,
+        pos: Point<f64, Logical>,
+        _serial: smithay::utils::Serial,
+    ) {
+        self.requests.push(GuestRequest::PointerWarp(pos));
     }
 }
 
