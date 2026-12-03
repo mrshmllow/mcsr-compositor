@@ -190,7 +190,7 @@ impl ConfigEngine {
     ) -> miette::Result<PathBuf, SpyglassError> {
         match plugin {
             ConfigPlugin::Custom(str) => Ok(PathBuf::from(str)),
-            ConfigPlugin::BuiltinKdl => unimplemented!("builtin paths are not implemented yet :("),
+            ConfigPlugin::BuiltinKdl => Ok(PathBuf::from(env!("SPYGLASS_KDL_WASM"))),
         }
     }
 
