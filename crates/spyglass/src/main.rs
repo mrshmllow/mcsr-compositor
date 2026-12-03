@@ -9,6 +9,7 @@ use crate::{
 mod cli;
 mod compositor;
 mod config;
+mod xkb_state;
 
 fn init_tracing() {
     let subscriber = tracing_subscriber::fmt()
@@ -37,7 +38,7 @@ fn main() -> Result<(), anyhow::Error> {
 
     info!(tick = ?config.tick());
 
-    compositor::run(&config, &arguments)?;
+    compositor::run(config, &arguments)?;
 
     Ok(())
 }

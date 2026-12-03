@@ -1,6 +1,20 @@
 package spyglass:config@0.1.0;
 
 interface types {
+    type binding-string = string;
+
+    flags modifiers { ctrl, alt, shift, logo }
+
+    record binding {
+        keysym: u32,
+        modifiers: modifiers
+    }
+
+    record remaps {
+        binding: binding-string,
+        remap: binding-string
+    }
+
     record mirror-dim {
         x: u32,
         y: u32,
@@ -11,10 +25,6 @@ interface types {
     record mirror {
         src: mirror-dim,
         dst: mirror-dim,
-    }
-
-    record scene {
-        mirrors: list<mirror>,
     }
 
     record rgba {
@@ -28,27 +38,51 @@ interface types {
         background: rgba,
     }
 
-    variant value {
-        str(string),
-        int(s64),
-        float(f64),
-        boolean(bool),
+    enum severity {
+        advice,
+        warning,
+        error
+    }
+
+    record label {
+        text: option<string>,
+        offset: u32,
+        len: u32,
+    }
+
+    record diagnostic {
+        message: string,
+        code: option<string>,
+        help: option<string>,
+        url: option<string>,
+        severity: option<severity>,
+        source-name: option<string>,
+        source-text: option<string>,
+        labels: list<label>,
+        // related: list<related-diagnostic>,
     }
 }
 
 interface host {
-    use types.{value};
+    use types.{binding};
 
-    set: func(key: string, value: value);
     log: func(msg: string);
+
+    serialize-binding: func(b: binding) -> string;
+    deserialize-binding: func(s: string) -> result<binding, string>;
 }
 
 world backend {
     import host;
-    use types.{scene};
+    use types.{binding};
     use types.{initial};
 
-    export init: func() -> result<initial, string>;
-    export keycode: func() -> result<option<u32>, string>;
-    export tick: func() -> result<scene, string>;
+    use types.{diagnostic};
+    use types.{label};
+    use types.{severity};
+
+    export init: func() -> result<initial, diagnostic>;
+    export tick: func() -> result<_, string>;
+
+    export on-keycode: func(binding: binding) -> bool;
 }

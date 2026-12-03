@@ -18,7 +18,7 @@ use crate::config::ConfigEngine;
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
-pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
+pub fn run(config: ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -35,7 +35,7 @@ pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
         a: config.initial.background.a,
     };
 
-    let mut host = Host::new(&globals, &qh, conn, bg_colour)?;
+    let mut host = Host::new(&globals, &qh, conn, bg_colour, config.xkb_state.clone())?;
     let guest = Guest::new(
         &display.handle(),
         &host.dmabuf_formats(),
@@ -48,7 +48,11 @@ pub fn run(config: &ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
         .split_first()
         .context("wrap did not have enough arguments")?;
 
-    let mut app = App { host, guest };
+    let mut app = App {
+        host,
+        guest,
+        config,
+    };
 
     let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");

@@ -30,6 +30,11 @@ wayland-protocols = { version = "0.32", features = [
 	"unstable",
 ] }
 xdg = "3.0.0"
+xkbcommon = "0.9.0"
+miette = { workspace = true, features = ["fancy"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+input-event-codes = "6.2.0"

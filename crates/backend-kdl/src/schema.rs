@@ -1,39 +1,55 @@
-use std::collections::HashMap;
+use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use crate::Binding;
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Default, Debug, PartialEq, knus::Decode)]
 pub struct Sensitivity {
-    #[serde(rename = "#0")]
-    pub value: f64 = 1.0,
+    #[knus(argument, default = 1.0)]
+    pub value: f64,
 
+    #[knus(property, default)]
     pub raw: Option<f64>,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Default, Debug, PartialEq, knus::Decode)]
 pub struct Input {
     /// Will override the parent wayland session's value.
+    #[knus(child, unwrap(argument))]
     pub layout: Option<String>,
     /// Will override the parent wayland session's value.
+    #[knus(child, unwrap(argument))]
     pub repeat_rate: Option<i32>,
     /// Will override the parent wayland session's value.
+    #[knus(child, unwrap(argument))]
     pub repeat_delay: Option<i32>,
 
+    #[knus(child, default)]
     pub sensitivity: Sensitivity,
 
     /// Instead of only confining the pointer when minecraft requests, confine all of the time.
     ///
-    /// Stops you from leaving the game when flicking in inventories 
-    pub always_confine_pointer: bool = false
+    /// Stops you from leaving the game when flicking in inventories
+    #[knus(child)]
+    pub always_confine_pointer: bool,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, knus::Decode)]
 pub enum Colour {
-    #[default]
-    Rgba { r: u8 = 0, g: u8 = 0, b: u8 = 0, a: u8 = 0 },
+    Rgba { r: u8, g: u8, b: u8, a: u8 },
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+impl Default for Colour {
+    fn default() -> Self {
+        Self::Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        }
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub enum Anchor {
     TopLeft,
     Top,
@@ -45,103 +61,159 @@ pub enum Anchor {
     BottomRight,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar)]
 pub enum Gamestate {
+    #[default]
+    Always,
     InGame,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, knus::Decode)]
 pub struct Bind {
-    #[serde(rename = "#0")]
-    pub key: String,
+    #[knus(argument, str)]
+    pub key: Binding,
 
     /// Only apply when game is in given state
-    pub when: Option<Gamestate>,
+    #[knus(argument)]
+    pub when: Gamestate,
 
+    #[knus(argument)]
     pub toggle_scene: Option<String>,
-    #[serde(default)]
-    pub toggle_floating: bool = false,
+    #[knus(argument)]
+    pub toggle_floating: bool,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, knus::Decode)]
 pub struct Remap {
-    #[serde(rename = "#0")]
-    pub original: String,
-
-    #[serde(rename = "#1")]
-    pub remapped: String,
+    #[knus(argument, str)]
+    pub original: Binding,
+    #[knus(argument, str)]
+    pub remapped: Binding,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub enum CursorShape {
     #[default]
     Default,
     Crosshair,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Theme {
+    #[knus(child)]
     pub background: Colour,
-    #[serde(default)]
+    #[knus(child)]
     pub ninb_anchor: Anchor,
 
-    #[serde(default)]
+    #[knus(child)]
     pub cursor_shape: CursorShape,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Dimensions {
+    #[knus(property)]
     pub x: i32,
+    #[knus(property)]
     pub y: i32,
+    #[knus(property)]
     pub w: i32,
+    #[knus(property)]
     pub h: i32,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct ColourKey {
+    #[knus(child)]
     pub input: Colour,
+    #[knus(child)]
     pub output: Colour,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Mirror {
-    #[serde(rename = "#0")]
+    #[knus(argument)]
     pub name: String,
 
+    #[knus(child)]
     pub src: Dimensions,
+    #[knus(child)]
     pub dst: Dimensions,
 
+    #[knus(children(name = "colour-key"))]
     pub colour_keys: Vec<ColourKey>,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, knus::Decode)]
+struct Resolution(#[knus(argument)] i32, #[knus(argument)] i32);
+
+#[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Scene {
-    #[serde(rename = "#0")]
+    #[knus(argument)]
     pub name: String,
-    pub resolution: Option<(i32, i32)>,
+
+    #[knus(child, unwrap(child))]
+    pub resolution: Option<Resolution>,
+
+    #[knus(child)]
     pub input: Input,
+    #[knus(child)]
     pub theme: Theme,
-    #[serde(default, rename = "bind")]
+
+    #[knus(children(name = "bind"))]
     pub binds: Vec<Bind>,
-    #[serde(default, rename = "remap")]
+    #[knus(children(name = "remap"))]
     pub remaps: Vec<Remap>,
-    #[serde(default, rename = "mirror")]
+    #[knus(children(name = "mirror"))]
     pub mirrors: Vec<Mirror>,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Profile {
-    #[serde(rename = "#0")]
-    name: String,
-    #[serde(default, rename = "scene")]
-    pub scenes: HashMap<String, Scene>,
-    #[serde(default, rename = "bind")]
+    #[knus(argument)]
+    pub name: String,
+    #[knus(children(name = "scene"))]
+    pub scenes: Vec<Scene>,
+    #[knus(children(name = "remap"))]
+    pub remap: Vec<Remap>,
+    #[knus(children(name = "bind"))]
     pub binds: Vec<Bind>,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct KdlConfig {
+    #[knus(child)]
     pub base: Scene,
-    #[serde(default, rename = "scene")]
+    #[knus(children(name = "profile"))]
     pub profiles: Vec<Profile>,
 }
+
+impl FromStr for Binding {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        crate::spyglass::config::host::deserialize_binding(&s)
+    }
+}
+
+// mod binding {
+//     use serde::{Deserialize, Deserializer, Serializer};
+//
+//     use crate::Binding;
+//
+//     #[expect(clippy::trivially_copy_pass_by_ref)]
+//     pub fn serialize<S>(val: &Binding, serializer: S) -> Result<S::Ok, S::Error>
+//     where
+//         S: Serializer,
+//     {
+//         let str = crate::spyglass::config::host::serialize_binding(*val);
+//         serializer.serialize_str(&str)
+//     }
+//
+//     pub fn deserialize<'de, D>(deserializer: D) -> Result<Binding, D::Error>
+//     where
+//         D: Deserializer<'de>,
+//     {
+//         let s = String::deserialize(deserializer)?;
+//         crate::spyglass::config::host::deserialize_binding(&s).map_err(serde::de::Error::custom)
+//     }
+// }

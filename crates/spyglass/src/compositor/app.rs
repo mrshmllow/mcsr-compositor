@@ -9,7 +9,7 @@ use smithay::{
     utils::{Logical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
-use tracing::error;
+use tracing::{error, info};
 use wayland_client::{
     EventQueue,
     protocol::{
@@ -19,9 +19,12 @@ use wayland_client::{
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
-use crate::compositor::{
-    guest::{Guest, ServerClient},
-    host::{Host, OutputInfo},
+use crate::{
+    compositor::{
+        guest::{Guest, ServerClient},
+        host::{Host, OutputInfo},
+    },
+    config::ConfigEngine,
 };
 
 /// host -> guest events (outer window -> minecraft)
@@ -101,6 +104,7 @@ pub enum GuestRequest {
 pub struct App {
     pub(crate) host: Host,
     pub(crate) guest: Guest,
+    pub(crate) config: ConfigEngine,
 }
 
 impl App {
@@ -118,7 +122,8 @@ impl App {
             |(), queue, app: &mut Self| {
                 let n = queue.dispatch_pending(&mut app.host)?;
 
-                app.pump();
+                // todo: handle
+                let _ = app.pump();
 
                 Ok(n)
             },
@@ -129,7 +134,8 @@ impl App {
             |_, display, app: &mut Self| {
                 let display = unsafe { display.get_mut() };
                 display.dispatch_clients(&mut app.guest)?;
-                app.pump();
+                // todo: handle
+                let _ = app.pump();
                 // todo: check if this is necessary?
                 display.flush_clients()?;
                 Ok(PostAction::Continue)
@@ -159,13 +165,17 @@ impl App {
         Ok(socket_name)
     }
 
-    pub(crate) fn pump(&mut self) {
+    pub(crate) fn pump(&mut self) -> anyhow::Result<()> {
         for ev in self.host.drain_events() {
             self.guest.handle(ev);
         }
         for req in self.guest.drain_requests() {
             self.host.apply(req);
         }
+
+        // let tick = self.config.tick()?.0;
+        //
+        // info!(?tick, "ticked");
 
         self.host.flush_pending_unlock();
 
@@ -181,5 +191,7 @@ impl App {
             self.host.present(|r, t| guest.render(r, t));
             self.guest.send_frames();
         }
+
+        Ok(())
     }
 }

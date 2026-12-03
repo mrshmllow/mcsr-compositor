@@ -1,14 +1,19 @@
-use std::path::PathBuf;
+use std::{
+    fmt::Display,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::Context;
+use miette::{LabeledSpan, SourceCode};
 use tracing::{info, instrument};
 use wasmtime::{
     Engine, Store,
-    component::{Component, Instance, Linker, TypedFunc},
+    component::{Component, HasSelf, Instance, Linker, TypedFunc},
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::cli::ConfigPlugin;
+use crate::{cli::ConfigPlugin, xkb_state::XkbState};
 
 wasmtime::component::bindgen!({
     world: "backend",
@@ -17,17 +22,19 @@ wasmtime::component::bindgen!({
 
 pub struct ConfigEngine {
     _instance: Instance,
-    store: Store<MyState>,
+    store: Store<ConfigEngineState>,
     pub(crate) initial: Initial,
-    tick_func: TypedFunc<(), (Result<Scene, String>,)>,
+    tick_func: TypedFunc<(), (Result<(), String>,)>,
+
+    pub(crate) xkb_state: Arc<Mutex<XkbState>>,
 }
 
-struct MyState {
+struct ConfigEngineState {
     ctx: WasiCtx,
     table: ResourceTable,
 }
 
-impl WasiView for MyState {
+impl WasiView for ConfigEngineState {
     fn ctx(&mut self) -> WasiCtxView<'_> {
         WasiCtxView {
             ctx: &mut self.ctx,
@@ -36,13 +43,57 @@ impl WasiView for MyState {
     }
 }
 
-impl spyglass::config::host::Host for ConfigEngine {
-    fn set(&mut self, _key: String, _value: spyglass::config::host::Value) {
-        // self.config.insert(key, value);
-    }
+impl spyglass::config::types::Host for ConfigEngineState {}
 
+impl spyglass::config::host::Host for ConfigEngineState {
     fn log(&mut self, msg: String) {
         info!("backend: {msg}");
+    }
+
+    fn deserialize_binding(
+        &mut self,
+        s: wasmtime::component::__internal::String,
+    ) -> Result<spyglass::config::host::Binding, wasmtime::component::__internal::String> {
+        Binding::deserialize_binding(&s)
+    }
+
+    fn serialize_binding(
+        &mut self,
+        b: spyglass::config::host::Binding,
+    ) -> wasmtime::component::__internal::String {
+        b.to_string()
+    }
+}
+
+impl miette::Diagnostic for Diagnostic {
+    fn code<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
+        self.code.as_ref().map(|c| Box::new(c) as Box<dyn Display>)
+    }
+    fn help<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
+        self.help.as_ref().map(|h| Box::new(h) as Box<dyn Display>)
+    }
+    fn url<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
+        self.url.as_ref().map(|u| Box::new(u) as Box<dyn Display>)
+    }
+    fn severity(&self) -> Option<miette::Severity> {
+        self.severity.map(|severity| match severity {
+            Severity::Advice => miette::Severity::Advice,
+            Severity::Warning => miette::Severity::Warning,
+            Severity::Error => miette::Severity::Error,
+        })
+    }
+    fn source_code(&self) -> Option<&dyn SourceCode> {
+        // self.source.as_ref().map(|s| s as &dyn SourceCode)
+        None
+    }
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
+        // todo: fix
+        // Some(Box::new(self.labels.iter().cloned()))
+        None
+    }
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn miette::Diagnostic> + 'a>> {
+        // Some(Box::new(self.related.iter().map(|d| d as &dyn Diagnostic)))
+        None
     }
 }
 
@@ -69,8 +120,12 @@ impl ConfigEngine {
         let engine = Engine::default();
 
         let component = Component::from_file(&engine, Self::resolve_config_plugin(plugin)?)?;
-        let mut linker = Linker::<MyState>::new(&engine);
+        let mut linker = Linker::<ConfigEngineState>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+
+        Backend::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut ConfigEngineState| {
+            state
+        })?;
 
         let mut builder = WasiCtx::builder();
 
@@ -82,7 +137,7 @@ impl ConfigEngine {
 
         let mut store = Store::new(
             &engine,
-            MyState {
+            ConfigEngineState {
                 ctx: builder.build(),
                 table: ResourceTable::new(),
             },
@@ -90,11 +145,13 @@ impl ConfigEngine {
 
         let instance = linker.instantiate(&mut store, &component)?;
 
-        let tick_func: TypedFunc<(), (Result<spyglass::config::types::Scene, String>,)> =
+        let tick_func: TypedFunc<(), (Result<(), String>,)> =
             instance.get_typed_func(&mut store, "tick")?;
 
-        let init_func: TypedFunc<(), (Result<spyglass::config::types::Initial, String>,)> =
-            instance.get_typed_func(&mut store, "init")?;
+        let init_func: TypedFunc<
+            (),
+            (Result<spyglass::config::types::Initial, spyglass::config::types::Diagnostic>,),
+        > = instance.get_typed_func(&mut store, "init")?;
 
         let result = init_func
             .call(&mut store, ())?
@@ -108,15 +165,13 @@ impl ConfigEngine {
             store,
             tick_func,
             initial: result,
+            xkb_state: Arc::new(Mutex::new(XkbState::new())),
         })
     }
 
     pub(crate) fn tick(
         &mut self,
-    ) -> Result<
-        (std::result::Result<spyglass::config::types::Scene, std::string::String>,),
-        wasmtime::Error,
-    > {
+    ) -> Result<(std::result::Result<(), std::string::String>,), wasmtime::Error> {
         self.tick_func.call(&mut self.store, ())
     }
 }

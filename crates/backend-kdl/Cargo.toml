@@ -7,8 +7,8 @@ version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-kdl = "6.7.1"
-serde = { version = "1.0.229", features = ["derive"] }
+knus = "3.4.1"
+miette.workspace = true
 wit-bindgen.workspace = true
 
 [lints]

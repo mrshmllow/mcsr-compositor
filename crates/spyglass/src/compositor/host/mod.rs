@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::sync::Mutex;
 use std::{ffi::c_void, sync::Arc};
 
@@ -77,6 +75,7 @@ use wayland_protocols::{
 
 use crate::compositor::app::GuestRequest;
 use crate::compositor::{APP_ID, app::HostEvent, colour::premultiply};
+use crate::xkb_state::XkbState;
 
 trait Global: Proxy + 'static {
     const MIN_VERSION: u32 = 1;
@@ -185,6 +184,8 @@ pub struct Host {
     pointer_pending_unlock: bool,
 
     qh: QueueHandle<Self>,
+
+    xkb_state: Arc<Mutex<XkbState>>,
 }
 
 impl Host {
@@ -193,6 +194,7 @@ impl Host {
         qh: &QueueHandle<Self>,
         connection: Connection,
         bg_colour: Rgba<u8>,
+        xkb_state: Arc<Mutex<XkbState>>,
     ) -> anyhow::Result<Self> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
         let surface = compositor.create_surface(qh, ());
@@ -284,6 +286,7 @@ impl Host {
             pointer_warp,
             latest_pointer_pos: None,
             pointer_pending_unlock: false,
+            xkb_state,
         })
     }
 
@@ -430,7 +433,7 @@ impl Host {
         if let Some(ref lock) = self.locked_pointer {
             debug!("warped via set_cursor_position_hint");
             lock.set_cursor_position_hint(pos.x, pos.y);
-            // the cursor position hint does not send unless surface is commited
+            // the cursor position hint does not send unless surface is committed
             self.surface.commit();
             return;
         };
@@ -820,21 +823,9 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 if format != wl_keyboard::KeymapFormat::XkbV1 {
                     return;
                 }
-                let file = File::from(fd);
-                let mut buf = vec![0u8; size as usize];
 
-                if file.read_exact_at(&mut buf, 0).is_err() {
-                    return;
-                }
-
-                // size includes the trailing NUL
-                if let Some(nul) = buf.iter().position(|&b| b == 0) {
-                    buf.truncate(nul);
-                }
-
-                if let Ok(keymap) = String::from_utf8(buf) {
-                    state.events.push(HostEvent::KeyboardKeymap(keymap));
-                }
+                let keymap_string = state.xkb_state.lock().unwrap().set_keymap(fd, size);
+                state.events.push(HostEvent::KeyboardKeymap(keymap_string));
             }
             wl_keyboard::Event::Enter { keys, .. } => {
                 state.events.push(HostEvent::KeyboardEnter { _keys: keys });
@@ -855,12 +846,21 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 mods_locked,
                 group,
                 ..
-            } => state.events.push(HostEvent::KeyboardModifiers {
-                mods_depressed,
-                mods_latched,
-                mods_locked,
-                group,
-            }),
+            } => {
+                state.xkb_state.lock().unwrap().update_mods(
+                    mods_depressed,
+                    mods_latched,
+                    mods_locked,
+                    group,
+                );
+
+                state.events.push(HostEvent::KeyboardModifiers {
+                    mods_depressed,
+                    mods_latched,
+                    mods_locked,
+                    group,
+                })
+            }
             wl_keyboard::Event::Leave {
                 serial: _,
                 surface: _,

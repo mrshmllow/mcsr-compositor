@@ -18,3 +18,4 @@ missing_panics_doc = "allow"
 
 [workspace.dependencies]
 wit-bindgen = "0.63.0"
+miette = "7.6.0"
