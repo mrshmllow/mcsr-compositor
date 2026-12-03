@@ -10,7 +10,7 @@ use smithay::{
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::error;
-use wayland_client::EventQueue;
+use wayland_client::{EventQueue, protocol::wl_keyboard::KeyState};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use crate::compositor::{
@@ -27,6 +27,22 @@ pub enum HostEvent {
     State(Vec<State>),
     /// `XdgToplevel` Close Event
     Close,
+
+    KeyboardKeymap(String),
+    KeyboardEnter {
+        keys: Vec<u8>,
+    },
+    KeyboardKey {
+        key: u32,
+        state: KeyState,
+        time: u32,
+    },
+    KeyboardModifiers {
+        mods_depressed: u32,
+        mods_latched: u32,
+        mods_locked: u32,
+        group: u32,
+    },
 }
 
 /// guest -> host events (minecraft -> outer window)

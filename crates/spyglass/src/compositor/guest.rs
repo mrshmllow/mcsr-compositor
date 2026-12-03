@@ -4,13 +4,18 @@ use anyhow::Context;
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
+        input::{InputTime, KeyState, Keycode},
         renderer::{
             Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
         },
     },
     delegate_dispatch2,
-    input::{SeatHandler, SeatState},
+    input::{
+        Seat, SeatHandler, SeatState,
+        keyboard::{FilterResult, KeyboardHandle, XkbConfig},
+        pointer::PointerHandle,
+    },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
         Client, DisplayHandle,
@@ -22,7 +27,7 @@ use smithay::{
             wl_surface::WlSurface,
         },
     },
-    utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
+    utils::{Buffer, Logical, Physical, Rectangle, SERIAL_COUNTER, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -46,6 +51,8 @@ use crate::compositor::{
     app::{GuestRequest, HostEvent},
 };
 
+const KEYCODE_OFFSET: u32 = 8;
+
 /// the inner guest, minecraf
 pub struct Guest {
     pub(crate) display: DisplayHandle,
@@ -65,6 +72,10 @@ pub struct Guest {
     dmabuf_state: DmabufState,
     #[expect(dead_code)]
     dmabuf_global: Option<DmabufGlobal>,
+
+    seat: Seat<Self>,
+    keyboard_handle: KeyboardHandle<Self>,
+    pointer_handle: PointerHandle<Self>,
 
     buffer: Option<WlBuffer>,
     surface: Option<WlSurface>,
@@ -108,7 +119,7 @@ impl Guest {
         output.create_global::<Self>(display);
 
         let shm_state = ShmState::new::<Self>(display, [Argb8888, Xrgb8888]);
-        let seat_state = SeatState::new();
+        let mut seat_state = SeatState::new();
         let xdg_shell_state = XdgShellState::new::<Self>(display);
 
         let mut dmabuf_state = DmabufState::new();
@@ -126,6 +137,11 @@ impl Guest {
 
             Some(dmabuf_state.create_global_with_default_feedback::<Self>(display, &feedback))
         };
+
+        let mut seat = seat_state.new_wl_seat(display, APP_ID);
+
+        let keyboard_handle = seat.add_keyboard(XkbConfig::default(), 200, 50)?;
+        let pointer_handle = seat.add_pointer();
 
         Ok(Self {
             display: display.clone(),
@@ -146,6 +162,9 @@ impl Guest {
             dmabuf_global,
             pending_imports: Vec::new(),
             dirty: false,
+            seat,
+            keyboard_handle,
+            pointer_handle,
         })
     }
 
@@ -183,6 +202,51 @@ impl Guest {
             }
             HostEvent::State(states) => {
                 trace!(states = ?states, "got states");
+            }
+            HostEvent::KeyboardKey { key, state, time } => {
+                let keycode = Keycode::new(key + KEYCODE_OFFSET);
+
+                let serial = SERIAL_COUNTER.next_serial();
+
+                let keystate = match state {
+                    wayland_client::protocol::wl_keyboard::KeyState::Released => KeyState::Released,
+                    wayland_client::protocol::wl_keyboard::KeyState::Pressed => KeyState::Pressed,
+                    _ => {
+                        todo!()
+                    }
+                };
+
+                info!(?serial, ?keycode, ?time, "sending");
+
+                let keyboard = self.keyboard_handle.clone();
+                keyboard.input(
+                    self,
+                    keycode,
+                    keystate,
+                    serial,
+                    InputTime::from_millis(time),
+                    |_a, _b, _c| FilterResult::<()>::Forward,
+                );
+            }
+            HostEvent::KeyboardKeymap(keymap) => {
+                let keyboard = self.keyboard_handle.clone();
+                if let Err(err) = keyboard.set_keymap_from_string(self, keymap) {
+                    error!(?err, "failed to set keymap");
+                }
+            }
+            HostEvent::KeyboardEnter { keys: _ } => {
+                // self.keyboard_handle.last_enter
+            }
+            HostEvent::KeyboardModifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+            } => {
+                let kb = self.keyboard_handle.clone();
+                kb.with_xkb_state(self, |mut ctx| {
+                    ctx.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
+                });
             }
         }
     }
@@ -372,6 +436,10 @@ impl CompositorHandler for Guest {
                 if let Some(old) = self.buffer.replace(buffer) {
                     old.release();
                 }
+
+                let serial = SERIAL_COUNTER.next_serial();
+                let keyboard = self.keyboard_handle.clone();
+                keyboard.set_focus(self, Some(surface.clone()), serial);
 
                 self.surface = Some(surface.clone());
                 self.dirty = true;

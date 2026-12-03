@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::sync::Mutex;
 use std::{ffi::c_void, sync::Arc};
 
@@ -525,25 +527,83 @@ impl Dispatch<WlPointer, ()> for Host {
     fn event(
         _: &mut Self,
         _: &WlPointer,
-        event: wl_pointer::Event,
+        _event: wl_pointer::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        info!("Pointer event: {:?}", event);
+        // info!("Pointer event: {:?}", event);
     }
 }
 
 impl Dispatch<WlKeyboard, ()> for Host {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &WlKeyboard,
         event: wl_keyboard::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        info!("Keyboard event: {:?}", event);
+        match event {
+            wl_keyboard::Event::Keymap {
+                format: WEnum::Value(format),
+                fd,
+                size,
+            } => {
+                if format != wl_keyboard::KeymapFormat::XkbV1 {
+                    return;
+                }
+                let file = File::from(fd);
+                let mut buf = vec![0u8; size as usize];
+
+                if file.read_exact_at(&mut buf, 0).is_err() {
+                    return;
+                }
+
+                // size includes the trailing NUL
+                if let Some(nul) = buf.iter().position(|&b| b == 0) {
+                    buf.truncate(nul);
+                }
+
+                if let Ok(keymap) = String::from_utf8(buf) {
+                    state.events.push(HostEvent::KeyboardKeymap(keymap));
+                }
+            }
+            wl_keyboard::Event::Enter { keys, .. } => {
+                state.events.push(HostEvent::KeyboardEnter { keys });
+            }
+            wl_keyboard::Event::Leave {
+                serial: _,
+                surface: _,
+            } => {}
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(key_state),
+                time,
+                ..
+            } => state.events.push(HostEvent::KeyboardKey {
+                key,
+                state: key_state,
+                time,
+            }),
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => state.events.push(HostEvent::KeyboardModifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+            }),
+            wl_keyboard::Event::RepeatInfo { rate: _, delay: _ } => {
+                // todo
+            }
+            _ => {}
+        }
     }
 }
 
