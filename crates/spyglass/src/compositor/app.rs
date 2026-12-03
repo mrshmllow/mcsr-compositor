@@ -12,7 +12,10 @@ use smithay::{
 use tracing::error;
 use wayland_client::{
     EventQueue,
-    protocol::{wl_keyboard::KeyState, wl_pointer::ButtonState},
+    protocol::{
+        wl_keyboard::KeyState,
+        wl_pointer::{Axis, AxisRelativeDirection, AxisSource, ButtonState},
+    },
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
@@ -62,6 +65,24 @@ pub enum HostEvent {
         button: u32,
         state: ButtonState,
     },
+    PointerAxis {
+        value: f64,
+        axis: Axis,
+        time: u32,
+        steps: Option<i32>,
+    },
+    PointerAxisSource {
+        axis_source: AxisSource,
+    },
+    PointerAxisRelativeDirection {
+        axis: Axis,
+        direction: AxisRelativeDirection,
+    },
+    PointerAxisStop {
+        time: u32,
+        axis: Axis,
+    },
+    PointerFrame,
 }
 
 /// guest -> host events (minecraft -> outer window)

@@ -4,7 +4,9 @@ use anyhow::Context;
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
-        input::{ButtonState, InputTime, KeyState, Keycode},
+        input::{
+            Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState, Keycode,
+        },
         renderer::{
             Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions,
             gles::{GlesRenderer, GlesTarget},
@@ -14,7 +16,7 @@ use smithay::{
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, KeyboardHandle, XkbConfig},
-        pointer::{ButtonEvent, MotionEvent, PointerHandle},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, PointerHandle},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -45,6 +47,7 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, instrument, trace, warn};
+use wasmtime::component::WriteBuffer;
 
 use crate::compositor::{
     APP_ID,
@@ -76,6 +79,8 @@ pub struct Guest {
     seat: Seat<Self>,
     keyboard_handle: KeyboardHandle<Self>,
     pointer_handle: PointerHandle<Self>,
+
+    axis_frame: Option<AxisFrame>,
 
     buffer: Option<WlBuffer>,
     surface: Option<WlSurface>,
@@ -165,6 +170,7 @@ impl Guest {
             seat,
             keyboard_handle,
             pointer_handle,
+            axis_frame: None,
         })
     }
 
@@ -258,10 +264,9 @@ impl Guest {
                 let Some(surface) = self.surface.clone() else {
                     return;
                 };
-                let pointer_handle = self.pointer_handle.clone();
                 let serial = SERIAL_COUNTER.next_serial();
 
-                pointer_handle.motion(
+                self.pointer_handle.clone().motion(
                     self,
                     Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
                     &MotionEvent {
@@ -272,9 +277,8 @@ impl Guest {
                 );
             }
             HostEvent::PointerLeave => {
-                let pointer_handle = self.pointer_handle.clone();
                 let serial = SERIAL_COUNTER.next_serial();
-                pointer_handle.motion(
+                self.pointer_handle.clone().motion(
                     self,
                     None,
                     &MotionEvent {
@@ -289,12 +293,11 @@ impl Guest {
                 surface_x,
                 surface_y,
             } => {
-                let pointer_handle = self.pointer_handle.clone();
                 let serial = SERIAL_COUNTER.next_serial();
 
                 let location = Point::<f64, Logical>::new(surface_x, surface_y);
 
-                pointer_handle.motion(
+                self.pointer_handle.clone().motion(
                     self,
                     self.surface.as_ref().cloned().map(|x| (x, location)),
                     &MotionEvent {
@@ -309,7 +312,6 @@ impl Guest {
                 button,
                 state,
             } => {
-                let pointer_handle = self.pointer_handle.clone();
                 let serial = SERIAL_COUNTER.next_serial();
                 let state = match state {
                     wayland_client::protocol::wl_pointer::ButtonState::Released => {
@@ -321,7 +323,7 @@ impl Guest {
                     _ => todo!(),
                 };
 
-                pointer_handle.button(
+                self.pointer_handle.clone().button(
                     self,
                     &ButtonEvent {
                         serial,
@@ -330,6 +332,75 @@ impl Guest {
                         state,
                     },
                 );
+            }
+            HostEvent::PointerAxis {
+                value,
+                axis,
+                time,
+                steps,
+            } => {
+                let axis = wayland_client_axis_to_smithay_axis(axis);
+                let frame = self
+                    .axis_frame
+                    .get_or_insert(AxisFrame::new(InputTime::from_millis(time)));
+
+                if value != 0.0 || steps.is_none() {
+                    *frame = frame.value(axis, value);
+                }
+
+                if let Some(steps) = steps {
+                    *frame = frame.v120(axis, steps);
+                }
+            }
+            HostEvent::PointerAxisSource { axis_source } => {
+                let Some(frame) = self.axis_frame.as_mut() else {
+                    return;
+                };
+
+                *frame = frame.source(match axis_source {
+                    wayland_client::protocol::wl_pointer::AxisSource::Wheel => AxisSource::Wheel,
+                    wayland_client::protocol::wl_pointer::AxisSource::Finger => AxisSource::Finger,
+                    wayland_client::protocol::wl_pointer::AxisSource::Continuous => {
+                        AxisSource::Continuous
+                    }
+                    wayland_client::protocol::wl_pointer::AxisSource::WheelTilt => {
+                        AxisSource::WheelTilt
+                    }
+                    _ => todo!(),
+                });
+            }
+            HostEvent::PointerAxisRelativeDirection { axis, direction } => {
+                let direction = match direction {
+                    wayland_client::protocol::wl_pointer::AxisRelativeDirection::Identical => {
+                        AxisRelativeDirection::Identical
+                    }
+                    wayland_client::protocol::wl_pointer::AxisRelativeDirection::Inverted => {
+                        AxisRelativeDirection::Inverted
+                    }
+                    _ => todo!(),
+                };
+                let axis = wayland_client_axis_to_smithay_axis(axis);
+
+                if let Some(frame) = self.axis_frame.as_mut() {
+                    *frame = frame.relative_direction(axis, direction);
+                }
+            }
+            HostEvent::PointerAxisStop { time, axis } => {
+                let axis = wayland_client_axis_to_smithay_axis(axis);
+                let frame = self
+                    .axis_frame
+                    .get_or_insert(AxisFrame::new(InputTime::from_millis(time)));
+
+                *frame = frame.stop(axis);
+            }
+            HostEvent::PointerFrame => {
+                let pointer_handle = self.pointer_handle.clone();
+
+                if let Some(frame) = self.axis_frame.take() {
+                    pointer_handle.axis(self, frame);
+                }
+
+                pointer_handle.frame(self);
             }
         }
     }
@@ -586,6 +657,14 @@ impl ClientData for ServerClient {
 
     fn disconnected(&self, id: ClientId, _reason: DisconnectReason) {
         info!(?id, pid = self.pid, "connection ended");
+    }
+}
+
+fn wayland_client_axis_to_smithay_axis(axis: wayland_client::protocol::wl_pointer::Axis) -> Axis {
+    match axis {
+        wayland_client::protocol::wl_pointer::Axis::VerticalScroll => Axis::Vertical,
+        wayland_client::protocol::wl_pointer::Axis::HorizontalScroll => Axis::Horizontal,
+        _ => todo!(),
     }
 }
 

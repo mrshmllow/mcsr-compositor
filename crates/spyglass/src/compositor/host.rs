@@ -570,13 +570,50 @@ impl Dispatch<WlPointer, ()> for Host {
                     state: button_state,
                 });
             }
-            wl_pointer::Event::Axis { time, axis, value } => {}
-            wl_pointer::Event::Frame => {}
-            wl_pointer::Event::AxisSource { axis_source } => {}
-            wl_pointer::Event::AxisStop { time, axis } => {}
-            wl_pointer::Event::AxisDiscrete { axis, discrete } => {}
-            wl_pointer::Event::AxisValue120 { axis, value120 } => {}
-            wl_pointer::Event::AxisRelativeDirection { axis, direction } => {}
+            wl_pointer::Event::Axis {
+                time,
+                axis: WEnum::Value(axis),
+                value,
+            } => state.events.push(HostEvent::PointerAxis {
+                axis,
+                value,
+                time,
+                steps: None,
+            }),
+            wl_pointer::Event::Frame => state.events.push(HostEvent::PointerFrame),
+            wl_pointer::Event::AxisSource {
+                axis_source: WEnum::Value(axis_source),
+            } => state
+                .events
+                .push(HostEvent::PointerAxisSource { axis_source }),
+            wl_pointer::Event::AxisStop {
+                time,
+                axis: WEnum::Value(axis),
+            } => state.events.push(HostEvent::PointerAxisStop { time, axis }),
+            wl_pointer::Event::AxisDiscrete {
+                axis: WEnum::Value(axis),
+                discrete,
+            } => state.events.push(HostEvent::PointerAxis {
+                axis,
+                value: 0.0,
+                time: 0,
+                steps: Some(discrete * 120),
+            }),
+            wl_pointer::Event::AxisValue120 {
+                axis: WEnum::Value(axis),
+                value120,
+            } => state.events.push(HostEvent::PointerAxis {
+                axis,
+                value: 0.0,
+                time: 0,
+                steps: Some(value120),
+            }),
+            wl_pointer::Event::AxisRelativeDirection {
+                axis: WEnum::Value(axis),
+                direction: WEnum::Value(direction),
+            } => state
+                .events
+                .push(HostEvent::PointerAxisRelativeDirection { axis, direction }),
             wl_pointer::Event::Warp {
                 surface_x,
                 surface_y,
