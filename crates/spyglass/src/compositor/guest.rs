@@ -1,6 +1,11 @@
 use std::time::Instant;
 
-use smithay::input::pointer::RelativeMotionEvent;
+use smithay::{
+    input::pointer::RelativeMotionEvent,
+    wayland::pointer_constraints::{
+        ConstraintRemove, PointerConstraintsState, with_pointer_constraint,
+    },
+};
 
 use anyhow::Context;
 use smithay::{
@@ -41,6 +46,7 @@ use smithay::{
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         pointer_constraints::PointerConstraintsHandler,
+        relative_pointer::RelativePointerManagerState,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgShellHandler,
             XdgShellState,
@@ -77,11 +83,17 @@ pub struct Guest {
     #[expect(dead_code)]
     dmabuf_global: Option<DmabufGlobal>,
 
+    #[expect(dead_code)]
     seat: Seat<Self>,
     keyboard_handle: KeyboardHandle<Self>,
     pointer_handle: PointerHandle<Self>,
 
     axis_frame: Option<AxisFrame>,
+
+    #[expect(dead_code)]
+    pointer_constraints_state: PointerConstraintsState,
+    #[expect(dead_code)]
+    relative_pointer_state: RelativePointerManagerState,
 
     buffer: Option<WlBuffer>,
     surface: Option<WlSurface>,
@@ -92,6 +104,9 @@ pub struct Guest {
     pending_imports: Vec<(Dmabuf, ImportNotifier)>,
 
     dirty: bool,
+
+    is_pointer_over: bool,
+    pointer_locked: bool,
 }
 
 impl Guest {
@@ -149,6 +164,10 @@ impl Guest {
         let keyboard_handle = seat.add_keyboard(XkbConfig::default(), 200, 50)?;
         let pointer_handle = seat.add_pointer();
 
+        // advertised so clients (minecraft) can lock the pointer for mouselook
+        let pointer_constraints_state = PointerConstraintsState::new::<Self>(display);
+        let relative_pointer_state = RelativePointerManagerState::new::<Self>(display);
+
         Ok(Self {
             display: display.clone(),
             requests: Vec::new(),
@@ -172,6 +191,10 @@ impl Guest {
             keyboard_handle,
             pointer_handle,
             axis_frame: None,
+            pointer_constraints_state,
+            relative_pointer_state,
+            is_pointer_over: false,
+            pointer_locked: false,
         })
     }
 
@@ -263,6 +286,8 @@ impl Guest {
                 surface_x,
                 surface_y,
             } => {
+                self.is_pointer_over = true;
+
                 let Some(surface) = self.surface.clone() else {
                     return;
                 };
@@ -270,15 +295,21 @@ impl Guest {
 
                 self.pointer_handle.clone().motion(
                     self,
-                    Some((surface, Point::<f64, Logical>::from((0.0, 0.0)))),
+                    Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
                     &MotionEvent {
                         location: Point::new(surface_x, surface_y),
                         serial,
                         time: InputTime::now(),
                     },
                 );
+
+                // a pending constraint (created while the pointer was elsewhere)
+                // becomes active as soon as the pointer enters the surface
+                self.activate_pointer_constraint(&surface);
             }
             HostEvent::PointerLeave => {
+                self.is_pointer_over = false;
+
                 let serial = SERIAL_COUNTER.next_serial();
                 self.pointer_handle.clone().motion(
                     self,
@@ -295,13 +326,19 @@ impl Guest {
                 surface_x,
                 surface_y,
             } => {
+                if self.pointer_locked {
+                    return;
+                }
+
                 let serial = SERIAL_COUNTER.next_serial();
 
                 let location = Point::<f64, Logical>::new(surface_x, surface_y);
 
                 self.pointer_handle.clone().motion(
                     self,
-                    self.surface.clone().map(|x| (x, location)),
+                    self.surface
+                        .clone()
+                        .map(|x| (x, Point::<f64, Logical>::from((0.0, 0.0)))),
                     &MotionEvent {
                         location,
                         serial,
@@ -341,7 +378,9 @@ impl Guest {
                 time,
                 steps,
             } => {
-                let axis = wayland_client_axis_to_smithay_axis(axis);
+                let Some(axis) = wayland_client_axis_to_smithay_axis(axis) else {
+                    return;
+                };
                 let frame = self
                     .axis_frame
                     .get_or_insert_with(|| AxisFrame::new(InputTime::from_millis(time)));
@@ -368,7 +407,7 @@ impl Guest {
                     wayland_client::protocol::wl_pointer::AxisSource::WheelTilt => {
                         AxisSource::WheelTilt
                     }
-                    _ => todo!(),
+                    _ => return,
                 });
             }
             HostEvent::PointerAxisRelativeDirection { axis, direction } => {
@@ -379,16 +418,20 @@ impl Guest {
                     wayland_client::protocol::wl_pointer::AxisRelativeDirection::Inverted => {
                         AxisRelativeDirection::Inverted
                     }
-                    _ => todo!(),
+                    _ => return,
                 };
-                let axis = wayland_client_axis_to_smithay_axis(axis);
+                let Some(axis) = wayland_client_axis_to_smithay_axis(axis) else {
+                    return;
+                };
 
                 if let Some(frame) = self.axis_frame.as_mut() {
                     *frame = frame.relative_direction(axis, direction);
                 }
             }
             HostEvent::PointerAxisStop { time, axis } => {
-                let axis = wayland_client_axis_to_smithay_axis(axis);
+                let Some(axis) = wayland_client_axis_to_smithay_axis(axis) else {
+                    return;
+                };
                 let frame = self
                     .axis_frame
                     .get_or_insert_with(|| AxisFrame::new(InputTime::from_millis(time)));
@@ -425,6 +468,13 @@ impl Guest {
                         time: InputTime::from_micros(time),
                     },
                 );
+            }
+            HostEvent::PointerUnlocked => {
+                self.pointer_locked = false;
+
+                if let Some(surface) = self.surface.clone() {
+                    self.deactivate_pointer_constraint(&surface);
+                }
             }
         }
     }
@@ -542,6 +592,41 @@ impl Guest {
         });
         top_level.send_configure();
     }
+
+    fn activate_pointer_constraint(&mut self, surface: &WlSurface) {
+        if !self.is_pointer_over {
+            return;
+        }
+
+        let mut activated = false;
+        with_pointer_constraint(surface, &self.pointer_handle, |constraint| {
+            if let Some(constraint) = constraint {
+                if constraint.is_active() {
+                    return;
+                }
+
+                constraint.activate();
+                activated = true;
+            }
+        });
+
+        if activated {
+            info!("pointer lock activated");
+
+            self.pointer_locked = true;
+            self.requests.push(GuestRequest::PointerLock(true));
+        }
+    }
+
+    fn deactivate_pointer_constraint(&self, surface: &WlSurface) {
+        with_pointer_constraint(surface, &self.pointer_handle, |constraint| {
+            if let Some(constraint) = constraint
+                && constraint.is_active()
+            {
+                constraint.deactivate();
+            }
+        });
+    }
 }
 
 impl DmabufHandler for Guest {
@@ -573,7 +658,33 @@ impl BufferHandler for Guest {
     }
 }
 
-impl PointerConstraintsHandler for Guest {}
+impl PointerConstraintsHandler for Guest {
+    fn new_constraint(&mut self, surface: &WlSurface, _pointer: &PointerHandle<Self>) {
+        if !self.is_pointer_over {
+            return;
+        }
+
+        self.activate_pointer_constraint(surface);
+    }
+
+    fn remove_constraint(
+        &mut self,
+        _surface: &WlSurface,
+        _pointer: &PointerHandle<Self>,
+        constraint_remove: ConstraintRemove,
+    ) {
+        let was_active = match &constraint_remove {
+            ConstraintRemove::Destroyed(constraint) => constraint.is_active(),
+            ConstraintRemove::PointerLeave(_) => true,
+        };
+
+        if was_active {
+            self.pointer_locked = false;
+            self.requests.push(GuestRequest::PointerLock(false));
+            info!(?constraint_remove, "guest pointer constraint removed");
+        }
+    }
+}
 
 impl SeatHandler for Guest {
     type TouchFocus = WlSurface;
@@ -684,11 +795,13 @@ impl ClientData for ServerClient {
     }
 }
 
-fn wayland_client_axis_to_smithay_axis(axis: wayland_client::protocol::wl_pointer::Axis) -> Axis {
+const fn wayland_client_axis_to_smithay_axis(
+    axis: wayland_client::protocol::wl_pointer::Axis,
+) -> Option<Axis> {
     match axis {
-        wayland_client::protocol::wl_pointer::Axis::VerticalScroll => Axis::Vertical,
-        wayland_client::protocol::wl_pointer::Axis::HorizontalScroll => Axis::Horizontal,
-        _ => todo!(),
+        wayland_client::protocol::wl_pointer::Axis::VerticalScroll => Some(Axis::Vertical),
+        wayland_client::protocol::wl_pointer::Axis::HorizontalScroll => Some(Axis::Horizontal),
+        _ => None,
     }
 }
 

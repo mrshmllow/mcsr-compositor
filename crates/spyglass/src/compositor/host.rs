@@ -36,6 +36,10 @@ use wayland_client::{
     },
 };
 use wayland_egl::WlEglSurface;
+use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_v1::{
+    self, ZwpLockedPointerV1,
+};
+use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1;
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{
     self, ZwpRelativePointerV1,
 };
@@ -67,6 +71,7 @@ use wayland_protocols::{
     },
 };
 
+use crate::compositor::app::GuestRequest;
 use crate::compositor::{APP_ID, app::HostEvent, colour::premultiply};
 
 trait Global: Proxy + 'static {
@@ -161,6 +166,12 @@ pub struct Host {
 
     relative_pointer_manager: Option<ZwpRelativePointerManagerV1>,
     relative_pointer: Option<ZwpRelativePointerV1>,
+
+    pointer_locked: bool,
+    locked_pointer: Option<ZwpLockedPointerV1>,
+    pointer_constraints: Option<ZwpPointerConstraintsV1>,
+
+    qh: QueueHandle<Self>,
 }
 
 impl Host {
@@ -215,13 +226,14 @@ impl Host {
 
             if global.interface == WlSeat::interface().name {
                 seat =
-                    Some(registry.bind::<WlSeat, _, _>(global.name, global.version.min(1), qh, ()));
+                    Some(registry.bind::<WlSeat, _, _>(global.name, global.version.min(5), qh, ()));
             }
         }
 
         let presenter = HostPresenter::new(&surface, &connection)?;
 
         let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
+        let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
 
         Ok(Self {
             events: Vec::new(),
@@ -247,6 +259,10 @@ impl Host {
             keyboard: None,
             relative_pointer_manager,
             relative_pointer: None,
+            pointer_locked: false,
+            locked_pointer: None,
+            pointer_constraints,
+            qh: qh.clone(),
         })
     }
 
@@ -350,9 +366,52 @@ impl Host {
         self.events.push(HostEvent::Output(info));
     }
 
-    // pub(crate) fn apply(&self, _req: GuestRequest) {
-    //     todo!()
-    // }
+    pub(crate) fn apply(&mut self, req: GuestRequest) {
+        match req {
+            GuestRequest::PointerLock(true) => self.lock_pointer(),
+            GuestRequest::PointerLock(false) => self.unlock_pointer(),
+        }
+    }
+
+    fn lock_pointer(&mut self) {
+        if self.pointer_locked || self.locked_pointer.is_none() {
+            self.unlock_pointer();
+        }
+
+        if self.locked_pointer.is_some() {
+            return;
+        }
+
+        let Some(pointer) = self.pointer.clone() else {
+            error!("could not lock pointer, missing pointer global");
+            return;
+        };
+
+        let Some(constraints) = self.pointer_constraints.clone() else {
+            error!("could not lock pointer, missing pointer constraints global");
+            return;
+        };
+
+        let locked = constraints.lock_pointer(
+            &self.surface,
+            &pointer,
+            None,
+            zwp_pointer_constraints_v1::Lifetime::Persistent,
+            &self.qh,
+            (),
+        );
+
+        info!("locked cursor");
+
+        self.locked_pointer = Some(locked);
+    }
+
+    fn unlock_pointer(&mut self) {
+        if let Some(locked) = self.locked_pointer.take() {
+            locked.destroy();
+            self.pointer_locked = false;
+        }
+    }
 
     pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
         let Phase::Mapped { size } = self.window.phase else {
@@ -495,7 +554,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
 
                 debug!("hotplugged WlOutput");
             } else if interface == WlSeat::interface().name {
-                let seat = registry.bind::<WlSeat, _, _>(name, version.min(1), qh, ());
+                let seat = registry.bind::<WlSeat, _, _>(name, version.min(5), qh, ());
                 info!(?seat, "hotswapped to new seat");
                 state.seat = Some(seat);
             }
@@ -752,25 +811,23 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Host {
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
-        match event {
-            zwp_relative_pointer_v1::Event::RelativeMotion {
-                dx,
-                dy,
-                dx_unaccel,
-                dy_unaccel,
-                utime_hi,
-                utime_lo,
-            } => {
-                // combine two u32's
-                let time = (u64::from(utime_hi) << 32) | u64::from(utime_lo);
+        if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx,
+            dy,
+            dx_unaccel,
+            dy_unaccel,
+            utime_hi,
+            utime_lo,
+        } = event
+        {
+            // combine two u32's
+            let time = (u64::from(utime_hi) << 32) | u64::from(utime_lo);
 
-                state.events.push(HostEvent::PointerRelativeMotion {
-                    delta: Point::new(dx, dy),
-                    delta_unaccel: Point::new(dx_unaccel, dy_unaccel),
-                    time,
-                });
-            }
-            _ => todo!(),
+            state.events.push(HostEvent::PointerRelativeMotion {
+                delta: Point::new(dx, dy),
+                delta_unaccel: Point::new(dx_unaccel, dy_unaccel),
+                time,
+            });
         }
     }
 }
@@ -810,7 +867,6 @@ delegate_noop!(Host: WpViewporter);
 delegate_noop!(Host: WpViewport);
 delegate_noop!(Host: ignore WpTearingControlV1);
 delegate_noop!(Host: WpTearingControlManagerV1);
-delegate_noop!(Host: ZwpPointerConstraintsV1);
 delegate_noop!(Host: WpAlphaModifierV1);
 delegate_noop!(Host: WpCursorShapeManagerV1);
 delegate_noop!(Host: WpLinuxDrmSyncobjManagerV1);
@@ -830,6 +886,44 @@ impl Dispatch<XdgWmBase, ()> for Host {
     ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
             base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<ZwpPointerConstraintsV1, ()> for Host {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpPointerConstraintsV1,
+        _event: <ZwpPointerConstraintsV1 as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        // the manager object never emits events
+    }
+}
+
+impl Dispatch<ZwpLockedPointerV1, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpLockedPointerV1,
+        event: <ZwpLockedPointerV1 as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_locked_pointer_v1::Event::Locked => {
+                state.pointer_locked = true;
+            }
+            zwp_locked_pointer_v1::Event::Unlocked => {
+                if state.pointer_locked {
+                    state.events.push(HostEvent::PointerUnlocked);
+                }
+
+                state.pointer_locked = false;
+            }
+            _ => {}
         }
     }
 }

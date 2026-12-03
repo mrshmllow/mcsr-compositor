@@ -88,10 +88,14 @@ pub enum HostEvent {
         delta_unaccel: Point<f64, Logical>,
         time: u64,
     },
+    PointerUnlocked,
 }
 
-/// guest -> host events (minecraft -> outer window)
-pub type GuestRequest = !;
+/// guest -> host requests (minecraft -> outer window)
+#[derive(Debug, Clone, Copy)]
+pub enum GuestRequest {
+    PointerLock(bool),
+}
 
 pub struct App {
     pub(crate) host: Host,
@@ -158,8 +162,8 @@ impl App {
         for ev in self.host.drain_events() {
             self.guest.handle(ev);
         }
-        for _req in self.guest.drain_requests() {
-            // self.host.apply(req);
+        for req in self.guest.drain_requests() {
+            self.host.apply(req);
         }
 
         // answer pending dmabuf imports by draining them into our own renderer
