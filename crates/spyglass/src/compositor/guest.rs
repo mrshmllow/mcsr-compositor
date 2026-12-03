@@ -267,7 +267,7 @@ impl Guest {
                     error!(?err, "failed to set keymap");
                 }
             }
-            HostEvent::KeyboardEnter { keys: _ } => {
+            HostEvent::KeyboardEnter { .. } => {
                 // self.keyboard_handle.last_enter
             }
             HostEvent::KeyboardModifiers {

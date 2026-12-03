@@ -36,7 +36,7 @@ pub enum HostEvent {
 
     KeyboardKeymap(String),
     KeyboardEnter {
-        keys: Vec<u8>,
+        _keys: Vec<u8>,
     },
     KeyboardKey {
         key: u32,

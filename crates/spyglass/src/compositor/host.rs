@@ -36,6 +36,9 @@ use wayland_client::{
     },
 };
 use wayland_egl::WlEglSurface;
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+    Shape, WpCursorShapeDeviceV1,
+};
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_v1::{
     self, ZwpLockedPointerV1,
 };
@@ -167,6 +170,11 @@ pub struct Host {
     relative_pointer_manager: Option<ZwpRelativePointerManagerV1>,
     relative_pointer: Option<ZwpRelativePointerV1>,
 
+    cursor_shape_manager: WpCursorShapeManagerV1,
+    cursor_shape_device: Option<WpCursorShapeDeviceV1>,
+
+    latest_wl_pointer_enter_serial: Option<u32>,
+
     pointer_locked: bool,
     locked_pointer: Option<ZwpLockedPointerV1>,
     pointer_constraints: Option<ZwpPointerConstraintsV1>,
@@ -234,6 +242,7 @@ impl Host {
 
         let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
         let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
+        let cursor_shape_manager = bind::<WpCursorShapeManagerV1>(globals, qh)?;
 
         Ok(Self {
             events: Vec::new(),
@@ -262,7 +271,10 @@ impl Host {
             pointer_locked: false,
             locked_pointer: None,
             pointer_constraints,
+            cursor_shape_manager,
+            cursor_shape_device: None,
             qh: qh.clone(),
+            latest_wl_pointer_enter_serial: None,
         })
     }
 
@@ -373,6 +385,35 @@ impl Host {
         }
     }
 
+    fn hide_cursor(&self) {
+        let Some(ref pointer) = self.pointer else {
+            info!("could not hide cursor: no pointer");
+            return;
+        };
+
+        let Some(serial) = self.latest_wl_pointer_enter_serial else {
+            info!("could not hide cursor: no previous wl_pointer enter serial");
+            return;
+        };
+
+        pointer.set_cursor(serial, None, 0, 0);
+    }
+
+    fn show_cursor(&self) {
+        let Some(ref cursor_shape_device) = self.cursor_shape_device else {
+            info!("could not show cursor: no cursor shape device");
+            return;
+        };
+
+        let Some(serial) = self.latest_wl_pointer_enter_serial else {
+            info!("could not show cursor: no previous wl_pointer enter serial");
+            return;
+        };
+
+        // todo: let wasm provide a custom cursor shape
+        cursor_shape_device.set_shape(serial, Shape::Default);
+    }
+
     fn lock_pointer(&mut self) {
         if self.pointer_locked || self.locked_pointer.is_none() {
             self.unlock_pointer();
@@ -404,6 +445,7 @@ impl Host {
         info!("locked cursor");
 
         self.locked_pointer = Some(locked);
+        self.hide_cursor();
     }
 
     fn unlock_pointer(&mut self) {
@@ -411,6 +453,8 @@ impl Host {
             locked.destroy();
             self.pointer_locked = false;
         }
+
+        self.show_cursor();
     }
 
     pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
@@ -584,6 +628,9 @@ impl Dispatch<WlSeat, ()> for Host {
                     state.relative_pointer = Some(manager.get_relative_pointer(&pointer, qh, ()));
                 }
 
+                state.cursor_shape_device =
+                    Some(state.cursor_shape_manager.get_pointer(&pointer, qh, ()));
+
                 state.pointer = Some(pointer);
             }
 
@@ -609,8 +656,10 @@ impl Dispatch<WlPointer, ()> for Host {
             wl_pointer::Event::Enter {
                 surface_x,
                 surface_y,
+                serial,
                 ..
             } => {
+                state.latest_wl_pointer_enter_serial = Some(serial);
                 state.events.push(HostEvent::PointerEnter {
                     surface_x,
                     surface_y,
@@ -730,7 +779,7 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 }
             }
             wl_keyboard::Event::Enter { keys, .. } => {
-                state.events.push(HostEvent::KeyboardEnter { keys });
+                state.events.push(HostEvent::KeyboardEnter { _keys: keys });
             }
             wl_keyboard::Event::Key {
                 key,
@@ -872,6 +921,7 @@ delegate_noop!(Host: WpCursorShapeManagerV1);
 delegate_noop!(Host: WpLinuxDrmSyncobjManagerV1);
 delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZwpLinuxDmabufV1);
+delegate_noop!(Host: WpCursorShapeDeviceV1);
 
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 

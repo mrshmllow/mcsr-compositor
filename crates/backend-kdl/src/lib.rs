@@ -26,9 +26,7 @@ fn write_default_kdl() -> Result<KdlConfig, _rt::String> {
     fs::create_dir_all(path.parent().unwrap())
         .map_err(|err| format!("failed to create dir for default kdl config: {err}"))?;
 
-    let default = KdlConfig {
-        ..Default::default()
-    };
+    let default = KdlConfig::default();
     let kdl = kdl::se::to_string(&default).unwrap();
 
     fs::write(path, kdl).map_err(|err| format!("failed to write default kdl: {err}"))?;

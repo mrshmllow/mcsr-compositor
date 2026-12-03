@@ -27,13 +27,13 @@ pub struct Input {
     pub always_confine_pointer: bool = false
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub enum Colour {
     #[default]
     Rgba { r: u8 = 0, g: u8 = 0, b: u8 = 0, a: u8 = 0 },
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub enum Anchor {
     TopLeft,
     Top,
@@ -45,12 +45,12 @@ pub enum Anchor {
     BottomRight,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 pub enum Gamestate {
     InGame,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 pub struct Bind {
     #[serde(rename = "#0")]
     pub key: String,
@@ -63,7 +63,7 @@ pub struct Bind {
     pub toggle_floating: bool = false,
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 pub struct Remap {
     #[serde(rename = "#0")]
     pub original: String,
@@ -72,14 +72,24 @@ pub struct Remap {
     pub remapped: String,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
+pub enum CursorShape {
+    #[default]
+    Default,
+    Crosshair,
+}
+
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub background: Colour,
     #[serde(default)]
     pub ninb_anchor: Anchor,
+
+    #[serde(default)]
+    pub cursor_shape: CursorShape,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub struct Dimensions {
     pub x: i32,
     pub y: i32,
@@ -87,13 +97,13 @@ pub struct Dimensions {
     pub h: i32,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub struct ColourKey {
     pub input: Colour,
     pub output: Colour,
 }
 
-#[derive(Deserialize, Serialize, Default, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 pub struct Mirror {
     #[serde(rename = "#0")]
     pub name: String,
