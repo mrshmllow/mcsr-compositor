@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use smithay::input::pointer::RelativeMotionEvent;
+
 use anyhow::Context;
 use smithay::{
     backend::{
@@ -47,7 +49,6 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, instrument, trace, warn};
-use wasmtime::component::WriteBuffer;
 
 use crate::compositor::{
     APP_ID,
@@ -185,6 +186,7 @@ impl Guest {
         self.output.set_preferred(mode);
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn handle(&mut self, ev: HostEvent) {
         match ev {
             HostEvent::Resize(size) => {
@@ -268,7 +270,7 @@ impl Guest {
 
                 self.pointer_handle.clone().motion(
                     self,
-                    Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
+                    Some((surface, Point::<f64, Logical>::from((0.0, 0.0)))),
                     &MotionEvent {
                         location: Point::new(surface_x, surface_y),
                         serial,
@@ -299,7 +301,7 @@ impl Guest {
 
                 self.pointer_handle.clone().motion(
                     self,
-                    self.surface.as_ref().cloned().map(|x| (x, location)),
+                    self.surface.clone().map(|x| (x, location)),
                     &MotionEvent {
                         location,
                         serial,
@@ -342,7 +344,7 @@ impl Guest {
                 let axis = wayland_client_axis_to_smithay_axis(axis);
                 let frame = self
                     .axis_frame
-                    .get_or_insert(AxisFrame::new(InputTime::from_millis(time)));
+                    .get_or_insert_with(|| AxisFrame::new(InputTime::from_millis(time)));
 
                 if value != 0.0 || steps.is_none() {
                     *frame = frame.value(axis, value);
@@ -389,7 +391,7 @@ impl Guest {
                 let axis = wayland_client_axis_to_smithay_axis(axis);
                 let frame = self
                     .axis_frame
-                    .get_or_insert(AxisFrame::new(InputTime::from_millis(time)));
+                    .get_or_insert_with(|| AxisFrame::new(InputTime::from_millis(time)));
 
                 *frame = frame.stop(axis);
             }
@@ -401,6 +403,28 @@ impl Guest {
                 }
 
                 pointer_handle.frame(self);
+            }
+            HostEvent::PointerRelativeMotion {
+                delta,
+                delta_unaccel,
+                time,
+            } => {
+                let pointer_handle = self.pointer_handle.clone();
+
+                let focus = self
+                    .surface
+                    .clone()
+                    .map(|s| (s, Point::<f64, Logical>::new(0.0, 0.0)));
+
+                pointer_handle.relative_motion(
+                    self,
+                    focus,
+                    &RelativeMotionEvent {
+                        delta,
+                        delta_unaccel,
+                        time: InputTime::from_micros(time),
+                    },
+                );
             }
         }
     }

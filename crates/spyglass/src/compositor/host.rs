@@ -15,7 +15,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
 use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
-use smithay::utils::{Logical, Physical, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use tracing::{debug, error, info};
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
@@ -36,6 +36,9 @@ use wayland_client::{
     },
 };
 use wayland_egl::WlEglSurface;
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{
+    self, ZwpRelativePointerV1,
+};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{
     wp::{
@@ -155,6 +158,9 @@ pub struct Host {
     pub seat: Option<WlSeat>,
     pub pointer: Option<WlPointer>,
     pub keyboard: Option<WlKeyboard>,
+
+    relative_pointer_manager: Option<ZwpRelativePointerManagerV1>,
+    relative_pointer: Option<ZwpRelativePointerV1>,
 }
 
 impl Host {
@@ -215,6 +221,8 @@ impl Host {
 
         let presenter = HostPresenter::new(&surface, &connection)?;
 
+        let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
+
         Ok(Self {
             events: Vec::new(),
             window: HostWindow {
@@ -237,6 +245,8 @@ impl Host {
             seat,
             pointer: None,
             keyboard: None,
+            relative_pointer_manager,
+            relative_pointer: None,
         })
     }
 
@@ -509,9 +519,13 @@ impl Dispatch<WlSeat, ()> for Host {
         } = event
         {
             if capability.contains(wl_seat::Capability::Pointer) {
-                info!("replaced keyboard");
+                let pointer = proxy.get_pointer(qh, ());
 
-                state.pointer = Some(proxy.get_pointer(qh, ()));
+                if let Some(manager) = &state.relative_pointer_manager {
+                    state.relative_pointer = Some(manager.get_relative_pointer(&pointer, qh, ()));
+                }
+
+                state.pointer = Some(pointer);
             }
 
             if capability.contains(wl_seat::Capability::Keyboard) {
@@ -534,17 +548,16 @@ impl Dispatch<WlPointer, ()> for Host {
     ) {
         match event {
             wl_pointer::Event::Enter {
-                serial,
-                surface,
                 surface_x,
                 surface_y,
+                ..
             } => {
                 state.events.push(HostEvent::PointerEnter {
                     surface_x,
                     surface_y,
                 });
             }
-            wl_pointer::Event::Leave { serial, surface } => {
+            wl_pointer::Event::Leave { .. } => {
                 state.events.push(HostEvent::PointerLeave);
             }
             wl_pointer::Event::Motion {
@@ -615,10 +628,10 @@ impl Dispatch<WlPointer, ()> for Host {
                 .events
                 .push(HostEvent::PointerAxisRelativeDirection { axis, direction }),
             wl_pointer::Event::Warp {
-                surface_x,
-                surface_y,
-            } => {}
-            _ => {}
+                surface_x: _,
+                surface_y: _,
+            }
+            | _ => {}
         }
     }
 }
@@ -660,10 +673,6 @@ impl Dispatch<WlKeyboard, ()> for Host {
             wl_keyboard::Event::Enter { keys, .. } => {
                 state.events.push(HostEvent::KeyboardEnter { keys });
             }
-            wl_keyboard::Event::Leave {
-                serial: _,
-                surface: _,
-            } => {}
             wl_keyboard::Event::Key {
                 key,
                 state: WEnum::Value(key_state),
@@ -686,10 +695,14 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 mods_locked,
                 group,
             }),
-            wl_keyboard::Event::RepeatInfo { rate: _, delay: _ } => {
+            wl_keyboard::Event::Leave {
+                serial: _,
+                surface: _,
+            }
+            | wl_keyboard::Event::RepeatInfo { rate: _, delay: _ }
+            | _ => {
                 // todo
             }
-            _ => {}
         }
     }
 }
@@ -713,6 +726,51 @@ impl Dispatch<WlSurface, ()> for Host {
                 state.entered_output = None;
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwpRelativePointerManagerV1, ()> for Host {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpRelativePointerManagerV1,
+        _event: <ZwpRelativePointerManagerV1 as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        // todo
+    }
+}
+
+impl Dispatch<ZwpRelativePointerV1, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpRelativePointerV1,
+        event: <ZwpRelativePointerV1 as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_relative_pointer_v1::Event::RelativeMotion {
+                dx,
+                dy,
+                dx_unaccel,
+                dy_unaccel,
+                utime_hi,
+                utime_lo,
+            } => {
+                // combine two u32's
+                let time = (u64::from(utime_hi) << 32) | u64::from(utime_lo);
+
+                state.events.push(HostEvent::PointerRelativeMotion {
+                    delta: Point::new(dx, dy),
+                    delta_unaccel: Point::new(dx_unaccel, dy_unaccel),
+                    time,
+                });
+            }
+            _ => todo!(),
         }
     }
 }
@@ -753,7 +811,6 @@ delegate_noop!(Host: WpViewport);
 delegate_noop!(Host: ignore WpTearingControlV1);
 delegate_noop!(Host: WpTearingControlManagerV1);
 delegate_noop!(Host: ZwpPointerConstraintsV1);
-delegate_noop!(Host: ZwpRelativePointerManagerV1);
 delegate_noop!(Host: WpAlphaModifierV1);
 delegate_noop!(Host: WpCursorShapeManagerV1);
 delegate_noop!(Host: WpLinuxDrmSyncobjManagerV1);

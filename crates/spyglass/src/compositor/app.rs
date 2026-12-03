@@ -6,7 +6,7 @@ use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
-    utils::{Logical, Size},
+    utils::{Logical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::error;
@@ -83,6 +83,11 @@ pub enum HostEvent {
         axis: Axis,
     },
     PointerFrame,
+    PointerRelativeMotion {
+        delta: Point<f64, Logical>,
+        delta_unaccel: Point<f64, Logical>,
+        time: u64,
+    },
 }
 
 /// guest -> host events (minecraft -> outer window)
