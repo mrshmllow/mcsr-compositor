@@ -3,6 +3,7 @@ use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use tracing::{info, instrument};
+use wasmtime::Precompiled;
 use wasmtime::component::{HasSelf, ResourceAny};
 use wasmtime::{
     Engine, Store,
@@ -14,6 +15,8 @@ use crate::config::spyglass::config::types::{
     Binding, Diagnostic, DiagnosticTree, Initial, Severity,
 };
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
+
+static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
 
 wasmtime::component::bindgen!({
     world: "backend",
@@ -185,16 +188,6 @@ impl std::error::Error for WitDiagnostic {}
 
 impl ConfigEngine {
     #[instrument(ret)]
-    pub(crate) fn resolve_config_plugin(
-        plugin: ConfigPlugin,
-    ) -> miette::Result<PathBuf, SpyglassError> {
-        match plugin {
-            ConfigPlugin::Custom(str) => Ok(PathBuf::from(str)),
-            ConfigPlugin::BuiltinKdl => Ok(PathBuf::from(env!("SPYGLASS_KDL_WASM"))),
-        }
-    }
-
-    #[instrument(ret)]
     pub(crate) fn get_ensure_user_config_directory() -> miette::Result<PathBuf> {
         let xdg_dirs = xdg::BaseDirectories::with_prefix("spyglass");
         let config_dir = xdg_dirs
@@ -209,10 +202,22 @@ impl ConfigEngine {
 
     #[instrument()]
     pub(crate) fn new(plugin: ConfigPlugin) -> miette::Result<Self, SpyglassError> {
-        let engine = Engine::default();
+        let engine = Engine::new(&wasm_config::wasm_config())?;
 
-        let component = Component::from_file(&engine, Self::resolve_config_plugin(plugin)?)
-            .map_err(SpyglassError::WasmError)?;
+        let component = match plugin {
+            ConfigPlugin::Custom(path) => {
+                Component::from_file(&engine, path).map_err(SpyglassError::WasmError)?
+            }
+            ConfigPlugin::BuiltinKdl => {
+                debug_assert!(matches!(
+                    Engine::detect_precompiled(BUILTIN_KDL_CWASM),
+                    Some(Precompiled::Component)
+                ));
+
+                unsafe { Component::deserialize(&engine, BUILTIN_KDL_CWASM)? }
+            }
+        };
+
         let mut linker = Linker::<ConfigEngineState>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(SpyglassError::WasmError)?;
 

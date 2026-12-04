@@ -1689,6 +1689,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "precompile-wasm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "wasm-config",
+ "wasmtime",
+]
+
+[[package]]
 name = "prettyplease"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2154,6 +2163,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "wasm-config",
  "wasmtime",
  "wasmtime-wasi",
  "wayland-client",
@@ -2591,6 +2601,13 @@ dependencies = [
  "wasm-encoder 0.263.0",
  "wasmparser 0.263.0",
  "wat",
+]
+
+[[package]]
+name = "wasm-config"
+version = "0.1.0"
+dependencies = [
+ "wasmtime",
 ]
 
 [[package]]

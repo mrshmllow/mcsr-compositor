@@ -6,7 +6,7 @@
       craneLib,
       pkgs,
       self,
-      kdl-wasm-path,
+      self',
       ...
     }:
     let
@@ -44,7 +44,7 @@
           pkgs.alsa-lib
         ];
 
-        env.SPYGLASS_KDL_WASM = kdl-wasm-path;
+        env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
 
         shellHook = builtins.concatStringsSep "\n" [
           cfg.installationScript

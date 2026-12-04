@@ -7,6 +7,7 @@
       pkgs,
       craneIndividualCrateArgs,
       craneFileSetForCrate,
+      self',
       ...
     }:
     let
@@ -29,11 +30,14 @@
         }
 
       );
+
+      guest-cwasm = pkgs.runCommand "guest.cwasm" { } ''
+        ${lib.getExe self'.packages.precompile-wasm} ${backend-kdl}/lib/backend_kdl.wasm $out
+      '';
+
     in
     {
-      _module.args.kdl-wasm-path = "${backend-kdl}/lib/backend_kdl.wasm";
-
       checks.backend-kdl = backend-kdl;
-      packages.backend-kdl = backend-kdl;
+      packages.backend-kdl = guest-cwasm;
     };
 }

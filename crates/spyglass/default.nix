@@ -7,7 +7,6 @@
       pkgs,
       craneIndividualCrateArgs,
       craneFileSetForCrate,
-      kdl-wasm-path,
       self',
       ...
     }:
@@ -29,17 +28,18 @@
             pkgs.libGL
             pkgs.libxkbcommon
             pkgs.wayland
-
-            self'.packages.backend-kdl
           ];
 
-          env.SPYGLASS_KDL_WASM = kdl-wasm-path;
+          env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
         }
       );
 
     in
     {
       checks.spyglass = spyglass;
-      packages.spyglass = spyglass;
+      packages = {
+        inherit spyglass;
+        default = spyglass;
+      };
     };
 }

@@ -35,6 +35,7 @@
         ./nix/shells.nix
         ./crates/backend-kdl
         ./crates/spyglass
+        ./crates/precompile-wasm
       ];
       systems = [ "x86_64-linux" ];
       perSystem =
@@ -90,6 +91,8 @@
                   ./wit
                   (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
                   (craneLib.fileset.commonCargoSources ./crates/spyglass)
+                  (craneLib.fileset.commonCargoSources ./crates/precompile-wasm)
+                  (craneLib.fileset.commonCargoSources ./crates/wasm-config)
                   (craneLib.fileset.commonCargoSources crate)
                 ];
               };
