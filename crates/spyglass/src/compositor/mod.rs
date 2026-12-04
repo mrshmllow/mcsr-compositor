@@ -18,7 +18,7 @@ use crate::error::SpyglassError;
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
-pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
+pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -28,11 +28,13 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
 
     let display: Display<Guest> = Display::new()?;
 
+    let initial = config.init()?;
+
     let bg_colour = Rgba {
-        r: config.initial.background.r,
-        g: config.initial.background.g,
-        b: config.initial.background.b,
-        a: config.initial.background.a,
+        r: initial.background.r,
+        g: initial.background.g,
+        b: initial.background.b,
+        a: initial.background.a,
     };
 
     let mut host = Host::new(&globals, &qh, conn, bg_colour, config.xkb_state.clone())?;

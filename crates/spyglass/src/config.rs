@@ -3,12 +3,16 @@ use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use tracing::{info, instrument};
+use wasmtime::component::ResourceAny;
 use wasmtime::{
     Engine, Store,
-    component::{Component, HasSelf, Instance, Linker, TypedFunc},
+    component::{Component, Linker},
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
+use crate::config::spyglass::config::types::{
+    Binding, Diagnostic, DiagnosticTree, Initial, Severity,
+};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 wasmtime::component::bindgen!({
@@ -17,20 +21,9 @@ wasmtime::component::bindgen!({
 });
 
 pub struct ConfigEngine {
-    _instance: Instance,
     store: Store<ConfigEngineState>,
-    pub(crate) initial: Initial,
-    tick_func: TypedFunc<(), (Result<(), String>,)>,
-
-    pub(crate) on_key_pressed_func: TypedFunc<
-        (spyglass::config::types::Binding,),
-        (Result<bool, spyglass::config::types::DiagnosticTree>,),
-    >,
-    pub(crate) on_key_released_func: TypedFunc<
-        (spyglass::config::types::Binding,),
-        (Result<bool, spyglass::config::types::DiagnosticTree>,),
-    >,
-
+    engine: ResourceAny,
+    bindings: Backend,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 }
 
@@ -47,8 +40,6 @@ impl WasiView for ConfigEngineState {
         }
     }
 }
-
-impl spyglass::config::types::Host for ConfigEngineState {}
 
 impl spyglass::config::host::Host for ConfigEngineState {
     fn log(&mut self, msg: String) {
@@ -69,6 +60,8 @@ impl spyglass::config::host::Host for ConfigEngineState {
         b.to_string()
     }
 }
+
+impl spyglass::config::types::Host for ConfigEngineState {}
 
 /// A miette diagnostic converted from the wasm's `diagnostic-tree`.
 ///
@@ -223,9 +216,6 @@ impl ConfigEngine {
         let mut linker = Linker::<ConfigEngineState>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(SpyglassError::WasmError)?;
 
-        Backend::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut ConfigEngineState| state)
-            .map_err(SpyglassError::WasmError)?;
-
         let mut builder = WasiCtx::builder();
 
         builder
@@ -244,46 +234,20 @@ impl ConfigEngine {
             },
         );
 
-        let instance = linker
-            .instantiate(&mut store, &component)
-            .map_err(SpyglassError::WasmError)?;
+        let bindings = Backend::instantiate(&mut store, &component, &linker)?;
 
-        let tick_func: TypedFunc<(), (Result<(), String>,)> = instance
-            .get_typed_func(&mut store, "tick")
-            .map_err(SpyglassError::WasmError)?;
-
-        let init_func: TypedFunc<
-            (),
-            (Result<spyglass::config::types::Initial, spyglass::config::types::DiagnosticTree>,),
-        > = instance
-            .get_typed_func(&mut store, "init")
-            .map_err(SpyglassError::WasmError)?;
-
-        let on_key_pressed_func: TypedFunc<_, _> = instance
-            .get_typed_func(&mut store, "on-key-pressed")
-            .map_err(SpyglassError::WasmError)?;
-
-        let on_key_released_func: TypedFunc<_, _> = instance
-            .get_typed_func(&mut store, "on-key-released")
-            .map_err(SpyglassError::WasmError)?;
-
-        let result = init_func
-            .call(&mut store, ())
-            .map_err(SpyglassError::WasmError)?
-            .0
+        let engine = bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_constructor(&mut store)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?;
 
-        info!(init_ret = ?result);
-
         Ok(Self {
-            _instance: instance,
+            engine,
+            bindings,
             store,
-            tick_func,
-            initial: result,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
-            on_key_pressed_func,
-            on_key_released_func,
         })
     }
 
@@ -292,10 +256,10 @@ impl ConfigEngine {
         binding: spyglass::config::types::Binding,
     ) -> miette::Result<bool, SpyglassError> {
         Ok(self
-            .on_key_pressed_func
-            .call(&mut self.store, (binding,))
-            .map_err(SpyglassError::CallingWasmFuncError)?
-            .0
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_on_key_pressed(&mut self.store, self.engine, binding)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?)
     }
@@ -305,17 +269,31 @@ impl ConfigEngine {
         binding: spyglass::config::types::Binding,
     ) -> miette::Result<bool, SpyglassError> {
         Ok(self
-            .on_key_released_func
-            .call(&mut self.store, (binding,))
-            .map_err(SpyglassError::CallingWasmFuncError)?
-            .0
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_on_key_released(&mut self.store, self.engine, binding)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?)
     }
 
-    pub(crate) fn tick(
-        &mut self,
-    ) -> Result<(std::result::Result<(), std::string::String>,), wasmtime::Error> {
-        self.tick_func.call(&mut self.store, ())
+    pub(crate) fn tick(&mut self) -> miette::Result<(), SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_tick(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?)
+    }
+
+    pub(crate) fn init(&mut self) -> miette::Result<Initial, SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_init(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?)
     }
 }

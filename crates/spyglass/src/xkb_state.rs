@@ -2,7 +2,7 @@ use std::fmt;
 
 use xkbcommon::xkb::{self};
 
-use crate::config::{Binding, spyglass::config::types::Modifiers};
+use crate::config::spyglass::config::types::{Binding, Modifiers};
 
 pub struct XkbState {
     ctx: xkb::Context,
@@ -75,6 +75,7 @@ impl XkbState {
 }
 
 impl Binding {
+    #[expect(dead_code)]
     pub fn deserialize_binding(s: &str) -> Result<Self, String> {
         let mut parts: Vec<&str> = s.split('-').collect();
         let key = parts.pop().filter(|k| !k.is_empty()).ok_or("empty key")?;

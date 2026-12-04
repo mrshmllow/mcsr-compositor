@@ -77,8 +77,7 @@ interface host {
     deserialize-binding: func(s: string) -> result<binding, string>;
 }
 
-world backend {
-    import host;
+interface plugin {
     use types.{binding};
     use types.{initial};
 
@@ -87,9 +86,19 @@ world backend {
     use types.{label};
     use types.{severity};
 
-    export init: func() -> result<initial, diagnostic-tree>;
-    export tick: func() -> result<_, string>;
+    resource engine {
+        constructor() -> result<engine, diagnostic-tree>;
 
-    export on-key-pressed: func(binding: binding) -> result<bool, diagnostic-tree>;
-    export on-key-released: func(binding: binding) -> result<bool, diagnostic-tree>;
+        init: func() -> result<initial, diagnostic-tree>;
+        tick: func() -> result<_, diagnostic-tree>;
+
+        on-key-pressed: func(binding: binding) -> result<bool, diagnostic-tree>;
+        on-key-released: func(binding: binding) -> result<bool, diagnostic-tree>;
+    }
+}
+
+world backend {
+    import host;
+
+    export plugin;
 }

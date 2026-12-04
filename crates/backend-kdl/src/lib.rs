@@ -1,16 +1,20 @@
 #![feature(default_field_values)]
+#![feature(try_blocks)]
 // `wit_bindgen`'s generated code triggers this, see the `generate!` call below
-#![allow(clippy::same_length_and_capacity)]
+#![expect(clippy::same_length_and_capacity)]
 
+use crate::spyglass::config::host::log;
+use crate::spyglass::config::types::Binding;
+use exports::spyglass::config::plugin::Guest;
+use std::cell::RefCell;
 use std::default::Default;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
-use crate::{schema::KdlConfig, spyglass::config::host::log};
+use crate::schema::KdlConfig;
+use crate::spyglass::config::types::{Diagnostic, DiagnosticTree, Initial, Label, Severity};
 
 mod schema;
 
@@ -81,47 +85,39 @@ fn get_config_path() -> PathBuf {
 #[expect(clippy::unnecessary_wraps)]
 fn write_default_kdl() -> miette::Result<KdlConfig> {
     Ok(KdlConfig::default())
-    // let path = get_config_path();
-    // fs::create_dir_all(path.parent().unwrap())
-    //     .map_err(|err| format!("failed to create dir for default kdl config: {err}"))?;
-    //
-    // let scene = Scene::default();
-    // let profile = Profile {
-    //     scenes: vec![scene],
-    //     ..Default::default()
-    // };
-    //
-    // let default = KdlConfig {
-    //     profiles: vec![profile],
-    //     ..Default::default()
-    // };
-    //
-    // let kdl = kdl::se::to_string(&default).unwrap();
-    //
-    // fs::write(path, kdl).map_err(|err| format!("failed to write default kdl: {err}"))?;
-    //
-    // Ok(default)
 }
 
-struct Component;
+struct EngineImpl {
+    config: RefCell<KdlConfig>,
+}
 
-impl Guest for Component {
-    fn init() -> ::core::result::Result<Initial, DiagnosticTree> {
+impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
+    fn new() -> Result<Self, DiagnosticTree> {
         let config_path = get_config_path();
         let name = config_path.to_string_lossy();
 
-        let config: KdlConfig = if config_path.exists() {
-            let string = fs::read_to_string(&config_path)
-                .into_diagnostic()
-                .wrap_err("could not read config.kdl")
-                .map_err(|err| to_wit_tree(err.as_ref(), None))?;
+        let config = try {
+            if config_path.exists() {
+                let string = fs::read_to_string(&config_path)
+                    .into_diagnostic()
+                    .wrap_err("could not read config.kdl")
+                    .map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
-            knus::parse(&name, &string).map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
-        } else {
-            write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
-        };
+                knus::parse(&name, &string)
+                    .map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
+            } else {
+                write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
+            }
+        }?
+        .into();
 
         log(&format!("{config:?}"));
+
+        Ok(Self { config })
+    }
+
+    fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
+        let config = self.config.borrow();
 
         Ok(Initial {
             background: spyglass::config::types::Rgba {
@@ -133,21 +129,23 @@ impl Guest for Component {
         })
     }
 
-    fn tick() -> ::core::result::Result<(), _rt::String> {
+    fn tick(&self) -> ::core::result::Result<(), DiagnosticTree> {
         Ok(())
     }
 
-    fn on_key_pressed(binding: Binding) -> Result<bool, spyglass::config::types::DiagnosticTree> {
-        log(&format!("{binding:?}, pressed"));
-
+    fn on_key_pressed(&self, _binding: Binding) -> ::core::result::Result<bool, DiagnosticTree> {
         Ok(true)
     }
 
-    fn on_key_released(binding: Binding) -> Result<bool, spyglass::config::types::DiagnosticTree> {
-        log(&format!("{binding:?}, released"));
-
+    fn on_key_released(&self, _binding: Binding) -> ::core::result::Result<bool, DiagnosticTree> {
         Ok(true)
     }
+}
+
+struct Component;
+
+impl Guest for Component {
+    type Engine = EngineImpl;
 }
 
 export!(Component);
