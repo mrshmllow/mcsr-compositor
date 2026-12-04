@@ -90,5 +90,6 @@ world backend {
     export init: func() -> result<initial, diagnostic-tree>;
     export tick: func() -> result<_, string>;
 
-    export on-keycode: func(binding: binding) -> bool;
+    export on-key-pressed: func(binding: binding) -> result<bool, diagnostic-tree>;
+    export on-key-released: func(binding: binding) -> result<bool, diagnostic-tree>;
 }

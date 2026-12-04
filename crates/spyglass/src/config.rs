@@ -25,6 +25,15 @@ pub struct ConfigEngine {
     pub(crate) initial: Initial,
     tick_func: TypedFunc<(), (Result<(), String>,)>,
 
+    pub(crate) on_key_pressed_func: TypedFunc<
+        (spyglass::config::types::Binding,),
+        (Result<bool, spyglass::config::types::DiagnosticTree>,),
+    >,
+    pub(crate) on_key_released_func: TypedFunc<
+        (spyglass::config::types::Binding,),
+        (Result<bool, spyglass::config::types::DiagnosticTree>,),
+    >,
+
     pub(crate) xkb_state: Arc<Mutex<XkbState>>,
 }
 
@@ -253,6 +262,14 @@ impl ConfigEngine {
             .get_typed_func(&mut store, "init")
             .map_err(SpyglassError::WasmError)?;
 
+        let on_key_pressed_func: TypedFunc<_, _> = instance
+            .get_typed_func(&mut store, "on-key-pressed")
+            .map_err(SpyglassError::WasmError)?;
+
+        let on_key_released_func: TypedFunc<_, _> = instance
+            .get_typed_func(&mut store, "on-key-released")
+            .map_err(SpyglassError::WasmError)?;
+
         let result = init_func
             .call(&mut store, ())
             .map_err(SpyglassError::WasmError)?
@@ -267,7 +284,33 @@ impl ConfigEngine {
             tick_func,
             initial: result,
             xkb_state: Arc::new(Mutex::new(XkbState::new())),
+            on_key_pressed_func,
+            on_key_released_func,
         })
+    }
+
+    pub(crate) fn on_key_pressed(
+        &mut self,
+        binding: spyglass::config::types::Binding,
+    ) -> miette::Result<bool, SpyglassError> {
+        Ok(self
+            .on_key_pressed_func
+            .call(&mut self.store, (binding,))
+            .map_err(SpyglassError::CallingWasmFuncError)?
+            .0
+            .map_err(WitDiagnostic::new)?)
+    }
+
+    pub(crate) fn on_key_released(
+        &mut self,
+        binding: spyglass::config::types::Binding,
+    ) -> miette::Result<bool, SpyglassError> {
+        Ok(self
+            .on_key_released_func
+            .call(&mut self.store, (binding,))
+            .map_err(SpyglassError::CallingWasmFuncError)?
+            .0
+            .map_err(WitDiagnostic::new)?)
     }
 
     pub(crate) fn tick(

@@ -137,8 +137,16 @@ impl Guest for Component {
         Ok(())
     }
 
-    fn on_keycode(_binding: Binding) -> bool {
-        todo!()
+    fn on_key_pressed(binding: Binding) -> Result<bool, spyglass::config::types::DiagnosticTree> {
+        log(&format!("{binding:?}, pressed"));
+
+        Ok(true)
+    }
+
+    fn on_key_released(binding: Binding) -> Result<bool, spyglass::config::types::DiagnosticTree> {
+        log(&format!("{binding:?}, released"));
+
+        Ok(true)
     }
 }
 

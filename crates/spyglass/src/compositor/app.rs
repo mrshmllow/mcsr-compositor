@@ -145,37 +145,57 @@ impl App {
         let socket = ListeningSocketSource::new_auto()?;
         let socket_name = socket.socket_name().to_owned();
 
-        handle
-            .insert_source(socket, |client: UnixStream, (), state| {
-                let pid = socket_peercred(&client)
-                    .ok()
-                    .map(|cred| cred.pid.as_raw_pid());
-                let data = Arc::new(ServerClient {
-                    pid,
-                    compositor_state: CompositorClientState::default(),
-                });
+        handle.insert_source(socket, |client: UnixStream, (), state| {
+            let pid = socket_peercred(&client)
+                .ok()
+                .map(|cred| cred.pid.as_raw_pid());
+            let data = Arc::new(ServerClient {
+                pid,
+                compositor_state: CompositorClientState::default(),
+            });
 
-                if let Err(err) = state.guest.display.insert_client(client, data) {
-                    error!("failed to insert wayland client: {err}");
-                }
-            })?;
+            if let Err(err) = state.guest.display.insert_client(client, data) {
+                error!("failed to insert wayland client: {err}");
+            }
+        })?;
 
         Ok(socket_name)
     }
 
-    // todo: propagate errors
     #[expect(clippy::unnecessary_wraps)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
+            if let HostEvent::KeyboardKey { key, state, .. } = ev {
+                let binding = {
+                    let xkb = self.config.xkb_state.lock().unwrap();
+
+                    xkb.event_binding(key)
+                };
+
+                if let Some(binding) = binding {
+                    let passthrough = match state {
+                        KeyState::Released => self.config.on_key_released(binding),
+                        KeyState::Pressed => self.config.on_key_pressed(binding),
+                        _ => Ok(true),
+                    }?;
+
+                    if passthrough {
+                        self.guest.handle(ev);
+                    }
+                } else {
+                    // binding could not be created, so, just pass it through
+                    self.guest.handle(ev);
+                };
+
+                continue;
+            }
+
             self.guest.handle(ev);
         }
+
         for req in self.guest.drain_requests() {
             self.host.apply(req);
         }
-
-        // let tick = self.config.tick()?.0;
-        //
-        // info!(?tick, "ticked");
 
         self.host.flush_pending_unlock();
 

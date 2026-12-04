@@ -7,6 +7,10 @@ pub enum SpyglassError {
     #[diagnostic()]
     WasmError(#[from] wasmtime::Error),
 
+    #[error("calling a config wasm function failed")]
+    #[diagnostic()]
+    CallingWasmFuncError(#[source] wasmtime::Error),
+
     #[error(transparent)]
     #[diagnostic()]
     CalloopError(#[from] calloop::error::Error),
