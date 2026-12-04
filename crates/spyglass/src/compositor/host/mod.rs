@@ -1139,7 +1139,7 @@ impl HostPresenter {
 
         let glow_context = unsafe {
             glow::Context::from_loader_function(|s| {
-                smithay::backend::egl::get_proc_address(s) as *const _
+                smithay::backend::egl::get_proc_address(s).cast()
             })
         };
 
