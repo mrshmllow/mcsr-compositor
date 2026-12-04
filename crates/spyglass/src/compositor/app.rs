@@ -10,7 +10,7 @@ use smithay::{
 };
 use tracing::error;
 use wayland_client::{
-    EventQueue,
+    DispatchError, EventQueue,
     protocol::{
         wl_keyboard::KeyState,
         wl_pointer::{Axis, AxisRelativeDirection, AxisSource, ButtonState},
@@ -122,8 +122,9 @@ impl App {
             |(), queue, app: &mut Self| {
                 let n = queue.dispatch_pending(&mut app.host)?;
 
-                // todo: handle
-                let _ = app.pump();
+                if let Err(err) = app.pump() {
+                    error!(?err, "failed to pump events on wayland source");
+                }
 
                 Ok(n)
             },
@@ -134,8 +135,11 @@ impl App {
             |_, display, app: &mut Self| {
                 let display = unsafe { display.get_mut() };
                 display.dispatch_clients(&mut app.guest)?;
-                // todo: handle
-                let _ = app.pump();
+
+                if let Err(err) = app.pump() {
+                    error!(?err, "failed to pump events on display");
+                }
+
                 // todo: check if this is necessary?
                 display.flush_clients()?;
                 Ok(PostAction::Continue)
