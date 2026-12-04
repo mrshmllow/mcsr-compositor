@@ -55,6 +55,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         host,
         guest,
         config,
+        ui_active: false,
     };
 
     let socket_name = app.init(display, queue, &handle)?;

@@ -92,6 +92,7 @@ pub enum HostEvent {
         time: u64,
     },
     PointerUnlocked,
+    PointerLocked,
 }
 
 /// guest -> host requests (minecraft -> outer window)
@@ -105,6 +106,8 @@ pub struct App {
     pub(crate) host: Host,
     pub(crate) guest: Guest,
     pub(crate) config: ConfigEngine,
+
+    pub(crate) ui_active: bool,
 }
 
 impl App {
@@ -192,6 +195,20 @@ impl App {
 
                 continue;
             }
+
+            match ev {
+                HostEvent::PointerUnlocked => {
+                    self.ui_active = true;
+                }
+                HostEvent::PointerLocked => {
+                    self.ui_active = false;
+                }
+                _ => {}
+            }
+
+            // if self.ui_active {
+            //     imgui_input::feed(self.host.presenter.io_mut(), &ev);
+            // }
 
             self.guest.handle(ev);
         }

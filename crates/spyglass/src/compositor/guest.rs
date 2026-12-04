@@ -483,6 +483,8 @@ impl Guest {
                     self.deactivate_pointer_constraint(&surface);
                 }
             }
+            // todo: is this necessary?
+            HostEvent::PointerLocked => {}
         }
     }
 
