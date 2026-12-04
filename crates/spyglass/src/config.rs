@@ -3,7 +3,7 @@ use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use tracing::{info, instrument};
-use wasmtime::component::ResourceAny;
+use wasmtime::component::{HasSelf, ResourceAny};
 use wasmtime::{
     Engine, Store,
     component::{Component, Linker},
@@ -215,6 +215,9 @@ impl ConfigEngine {
             .map_err(SpyglassError::WasmError)?;
         let mut linker = Linker::<ConfigEngineState>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(SpyglassError::WasmError)?;
+
+        Backend::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut ConfigEngineState| state)
+            .map_err(SpyglassError::WasmError)?;
 
         let mut builder = WasiCtx::builder();
 
