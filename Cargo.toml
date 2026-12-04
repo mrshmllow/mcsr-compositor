@@ -1,6 +1,7 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
 members = ["crates/backend-kdl", "crates/spyglass"]
+default-members = ["crates/spyglass"]
 resolver = "2"
 package.edition = "2024"
 package.version = "0.1.0"
