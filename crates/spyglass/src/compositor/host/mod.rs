@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use std::{ffi::c_void, sync::Arc};
 
+use imgui_glow_renderer::AutoRenderer;
 use rgb::Rgba;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::egl::EGLDevice;
@@ -1082,8 +1084,15 @@ unsafe impl EGLNativeSurface for WlEglWindow {
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
+    // glow_context: glow::Context,
     /// device the renderer allocates on
     pub(crate) main_device: Option<u64>,
+
+    imgui_context: imgui::Context,
+    imgui_renderer: imgui_glow_renderer::AutoRenderer,
+
+    // used to derive delta time
+    last_frame: Instant,
 }
 
 impl HostPresenter {
@@ -1120,15 +1129,43 @@ impl HostPresenter {
 
         let renderer = unsafe { GlowRenderer::new(context)? };
 
+        // `GlowRenderer::new` unbinds the EGL context? To construct `glow::Context` we
+        // need to re-bind it
+        unsafe {
+            renderer
+                .egl_context()
+                .make_current_with_surface(&egl_surface)?;
+        }
+
+        let glow_context = unsafe {
+            glow::Context::from_loader_function(|s| {
+                smithay::backend::egl::get_proc_address(s) as *const _
+            })
+        };
+
+        let mut imgui_context = imgui::Context::create();
+        let imgui_renderer = AutoRenderer::new(glow_context, &mut imgui_context)?;
+
         Ok(Self {
+            // glow_context,
             egl_surface,
             renderer,
             main_device,
+            imgui_context,
+            imgui_renderer,
+            last_frame: Instant::now(),
         })
     }
 
     pub fn resize(&self, width: i32, height: i32) {
         self.egl_surface.resize(width, height, 0, 0);
+    }
+
+    pub fn get_set_delta_time(&mut self) -> Duration {
+        let last = self.last_frame;
+        self.last_frame = Instant::now();
+
+        self.last_frame.duration_since(last)
     }
 
     fn draw(
@@ -1137,25 +1174,44 @@ impl HostPresenter {
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget),
     ) -> Result<(), SpyglassError> {
-        let Self {
-            egl_surface,
-            renderer,
-            main_device: _,
-        } = self;
+        let dt = self.get_set_delta_time();
 
         let size = size.to_physical(Scale::from(1));
-        let mut target = renderer.bind(egl_surface)?;
+        let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         {
-            let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
+            let mut frame = self.renderer.render(&mut target, size, Transform::Normal)?;
             frame.clear(to_color(bg_colour), &[Rectangle::from_size(size)])?;
             drop(frame.finish()?);
         }
 
-        draw(renderer, &mut target);
+        draw(&mut self.renderer, &mut target);
+
+        {
+            let io = self.imgui_context.io_mut();
+            io.display_size = [size.w as f32, size.h as f32];
+            io.display_framebuffer_scale = [1.0, 1.0];
+            io.delta_time = dt.as_secs_f32();
+        }
+
+        let draw_data = {
+            let ui = self.imgui_context.new_frame();
+            ui.window("hello world")
+                .size([300.0, 100.0], imgui::Condition::FirstUseEver)
+                .build(|| {
+                    ui.text("hii");
+                });
+
+            self.imgui_context.render()
+        };
+
+        self.imgui_renderer
+            .render(draw_data)
+            .map_err(SpyglassError::ImguiRenderError)?;
 
         drop(target);
-        egl_surface.swap_buffers(None)?;
+
+        self.egl_surface.swap_buffers(None)?;
 
         Ok(())
     }

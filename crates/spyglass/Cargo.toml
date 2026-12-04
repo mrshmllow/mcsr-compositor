@@ -33,6 +33,19 @@ xdg = "3.0.0"
 xkbcommon = "0.9.0"
 miette = { workspace = true, features = ["fancy"] }
 thiserror = "2.0.21"
+glow = "0.18.0"
+imgui-glow-renderer = { git = "https://github.com/imgui-rs/imgui-glow-renderer.git", branch = "main", default-features = false, features = [
+  "gl_extensions_support",
+  "bind_vertex_array_support",
+  "vertex_offset_support",
+  "clip_origin_support",
+  "bind_sampler_support",
+  "polygon_mode_support",
+  "primitive_restart_support",
+  # debug_message_insert_support was causing gibberish errors
+] }
+imgui = { version = "0.12.0", git = "https://github.com/imgui-rs/imgui-rs" }
+
 
 [lints]
 workspace = true

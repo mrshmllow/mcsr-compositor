@@ -89,6 +89,18 @@ pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
     GlesError(#[from] smithay::backend::renderer::gles::GlesError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImguiGlowInitError(#[from] imgui_glow_renderer::InitError),
+
+    #[error("failed to render imgui: {0}")]
+    #[diagnostic()]
+    ImguiRenderError(imgui_glow_renderer::RenderError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    SmithayEglMakeCurrentError(#[from] smithay::backend::egl::MakeCurrentError),
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert
