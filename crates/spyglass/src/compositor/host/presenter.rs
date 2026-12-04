@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 use std::{ffi::c_void, sync::Arc};
 
-use imgui::MouseButton;
+use imgui::{Key, MouseButton};
 use imgui_glow_renderer::AutoRenderer;
 use rgb::Rgba;
 use smithay::backend::egl::EGLDevice;
@@ -24,6 +24,12 @@ pub struct ImguiInputState {
     pub pos: Option<Point<f64, Logical>>,
     pub buttons: Vec<(
         // button key code
+        u32,
+        // is pressed or released
+        bool,
+    )>,
+    pub keys: Vec<(
+        // key code
         u32,
         // is pressed or released
         bool,
@@ -153,6 +159,14 @@ impl HostPresenter {
             io.add_mouse_button_event(button, down);
         }
 
+        for (button, down) in self.state.keys.drain(..) {
+            let Some(button) = evdev_to_imgui(button) else {
+                continue;
+            };
+
+            io.add_key_event(button, down);
+        }
+
         io.add_mouse_wheel_event(self.state.scroll.into());
         self.state.scroll = (0.0, 0.0);
     }
@@ -260,4 +274,150 @@ fn to_color(colour: Rgba<u8>) -> Color32F {
         f32::from(colour.b) / 255.0,
         f32::from(colour.a) / 255.0,
     )
+}
+
+#[expect(clippy::too_many_lines)]
+pub(crate) fn evdev_to_imgui(code: u32) -> Option<Key> {
+    Some(match code {
+        // navigation / editing
+        input_event_codes::KEY_TAB!() => Key::Tab,
+        input_event_codes::KEY_LEFT!() => Key::LeftArrow,
+        input_event_codes::KEY_RIGHT!() => Key::RightArrow,
+        input_event_codes::KEY_UP!() => Key::UpArrow,
+        input_event_codes::KEY_DOWN!() => Key::DownArrow,
+        input_event_codes::KEY_PAGEUP!() => Key::PageUp,
+        input_event_codes::KEY_PAGEDOWN!() => Key::PageDown,
+        input_event_codes::KEY_HOME!() => Key::Home,
+        input_event_codes::KEY_END!() => Key::End,
+        input_event_codes::KEY_INSERT!() => Key::Insert,
+        input_event_codes::KEY_DELETE!() => Key::Delete,
+        input_event_codes::KEY_BACKSPACE!() => Key::Backspace,
+        input_event_codes::KEY_SPACE!() => Key::Space,
+        input_event_codes::KEY_ENTER!() => Key::Enter,
+        input_event_codes::KEY_ESC!() => Key::Escape,
+
+        // modifiers
+        input_event_codes::KEY_LEFTCTRL!() => Key::LeftCtrl,
+        input_event_codes::KEY_LEFTSHIFT!() => Key::LeftShift,
+        input_event_codes::KEY_LEFTALT!() => Key::LeftAlt,
+        input_event_codes::KEY_LEFTMETA!() => Key::LeftSuper,
+        input_event_codes::KEY_RIGHTCTRL!() => Key::RightCtrl,
+        input_event_codes::KEY_RIGHTSHIFT!() => Key::RightShift,
+        input_event_codes::KEY_RIGHTALT!() => Key::RightAlt,
+        input_event_codes::KEY_RIGHTMETA!() => Key::RightSuper,
+        input_event_codes::KEY_COMPOSE!() | input_event_codes::KEY_MENU!() => Key::Menu,
+
+        // digits
+        input_event_codes::KEY_0!() => Key::Alpha0,
+        input_event_codes::KEY_1!() => Key::Alpha1,
+        input_event_codes::KEY_2!() => Key::Alpha2,
+        input_event_codes::KEY_3!() => Key::Alpha3,
+        input_event_codes::KEY_4!() => Key::Alpha4,
+        input_event_codes::KEY_5!() => Key::Alpha5,
+        input_event_codes::KEY_6!() => Key::Alpha6,
+        input_event_codes::KEY_7!() => Key::Alpha7,
+        input_event_codes::KEY_8!() => Key::Alpha8,
+        input_event_codes::KEY_9!() => Key::Alpha9,
+
+        // letters
+        input_event_codes::KEY_A!() => Key::A,
+        input_event_codes::KEY_B!() => Key::B,
+        input_event_codes::KEY_C!() => Key::C,
+        input_event_codes::KEY_D!() => Key::D,
+        input_event_codes::KEY_E!() => Key::E,
+        input_event_codes::KEY_F!() => Key::F,
+        input_event_codes::KEY_G!() => Key::G,
+        input_event_codes::KEY_H!() => Key::H,
+        input_event_codes::KEY_I!() => Key::I,
+        input_event_codes::KEY_J!() => Key::J,
+        input_event_codes::KEY_K!() => Key::K,
+        input_event_codes::KEY_L!() => Key::L,
+        input_event_codes::KEY_M!() => Key::M,
+        input_event_codes::KEY_N!() => Key::N,
+        input_event_codes::KEY_O!() => Key::O,
+        input_event_codes::KEY_P!() => Key::P,
+        input_event_codes::KEY_Q!() => Key::Q,
+        input_event_codes::KEY_R!() => Key::R,
+        input_event_codes::KEY_S!() => Key::S,
+        input_event_codes::KEY_T!() => Key::T,
+        input_event_codes::KEY_U!() => Key::U,
+        input_event_codes::KEY_V!() => Key::V,
+        input_event_codes::KEY_W!() => Key::W,
+        input_event_codes::KEY_X!() => Key::X,
+        input_event_codes::KEY_Y!() => Key::Y,
+        input_event_codes::KEY_Z!() => Key::Z,
+
+        // function keys
+        input_event_codes::KEY_F1!() => Key::F1,
+        input_event_codes::KEY_F2!() => Key::F2,
+        input_event_codes::KEY_F3!() => Key::F3,
+        input_event_codes::KEY_F4!() => Key::F4,
+        input_event_codes::KEY_F5!() => Key::F5,
+        input_event_codes::KEY_F6!() => Key::F6,
+        input_event_codes::KEY_F7!() => Key::F7,
+        input_event_codes::KEY_F8!() => Key::F8,
+        input_event_codes::KEY_F9!() => Key::F9,
+        input_event_codes::KEY_F10!() => Key::F10,
+        input_event_codes::KEY_F11!() => Key::F11,
+        input_event_codes::KEY_F12!() => Key::F12,
+
+        // punctuation
+        input_event_codes::KEY_APOSTROPHE!() => Key::Apostrophe,
+        input_event_codes::KEY_COMMA!() => Key::Comma,
+        input_event_codes::KEY_MINUS!() => Key::Minus,
+        input_event_codes::KEY_DOT!() => Key::Period,
+        input_event_codes::KEY_SLASH!() => Key::Slash,
+        input_event_codes::KEY_SEMICOLON!() => Key::Semicolon,
+        input_event_codes::KEY_EQUAL!() => Key::Equal,
+        input_event_codes::KEY_LEFTBRACE!() => Key::LeftBracket,
+        input_event_codes::KEY_BACKSLASH!() => Key::Backslash,
+        input_event_codes::KEY_RIGHTBRACE!() => Key::RightBracket,
+        input_event_codes::KEY_GRAVE!() => Key::GraveAccent,
+
+        // lock keys
+        input_event_codes::KEY_CAPSLOCK!() => Key::CapsLock,
+        input_event_codes::KEY_SCROLLLOCK!() => Key::ScrollLock,
+        input_event_codes::KEY_NUMLOCK!() => Key::NumLock,
+        input_event_codes::KEY_SYSRQ!() => Key::PrintScreen,
+        input_event_codes::KEY_PAUSE!() => Key::Pause,
+
+        // keypad
+        input_event_codes::KEY_KP0!() => Key::Keypad0,
+        input_event_codes::KEY_KP1!() => Key::Keypad1,
+        input_event_codes::KEY_KP2!() => Key::Keypad2,
+        input_event_codes::KEY_KP3!() => Key::Keypad3,
+        input_event_codes::KEY_KP4!() => Key::Keypad4,
+        input_event_codes::KEY_KP5!() => Key::Keypad5,
+        input_event_codes::KEY_KP6!() => Key::Keypad6,
+        input_event_codes::KEY_KP7!() => Key::Keypad7,
+        input_event_codes::KEY_KP8!() => Key::Keypad8,
+        input_event_codes::KEY_KP9!() => Key::Keypad9,
+        input_event_codes::KEY_KPDOT!() => Key::KeypadDecimal,
+        input_event_codes::KEY_KPSLASH!() => Key::KeypadDivide,
+        input_event_codes::KEY_KPASTERISK!() => Key::KeypadMultiply,
+        input_event_codes::KEY_KPMINUS!() => Key::KeypadSubtract,
+        input_event_codes::KEY_KPPLUS!() => Key::KeypadAdd,
+        input_event_codes::KEY_KPENTER!() => Key::KeypadEnter,
+        input_event_codes::KEY_KPEQUAL!() => Key::KeypadEqual,
+
+        input_event_codes::BTN_START!() => Key::GamepadStart,
+        input_event_codes::BTN_SELECT!() => Key::GamepadBack,
+        input_event_codes::BTN_SOUTH!() => Key::GamepadFaceDown,
+        input_event_codes::BTN_EAST!() => Key::GamepadFaceRight,
+        input_event_codes::BTN_WEST!() => Key::GamepadFaceLeft,
+        input_event_codes::BTN_NORTH!() => Key::GamepadFaceUp,
+        input_event_codes::BTN_DPAD_UP!() => Key::GamepadDpadUp,
+        input_event_codes::BTN_DPAD_DOWN!() => Key::GamepadDpadDown,
+        input_event_codes::BTN_DPAD_LEFT!() => Key::GamepadDpadLeft,
+        input_event_codes::BTN_DPAD_RIGHT!() => Key::GamepadDpadRight,
+        input_event_codes::BTN_TL!() => Key::GamepadL1,
+        input_event_codes::BTN_TR!() => Key::GamepadR1,
+        input_event_codes::BTN_TL2!() => Key::GamepadL2,
+        input_event_codes::BTN_TR2!() => Key::GamepadR2,
+        input_event_codes::BTN_THUMBL!() => Key::GamepadL3,
+        input_event_codes::BTN_THUMBR!() => Key::GamepadR3,
+
+        // eat unknown value
+        _ => return None,
+    })
 }

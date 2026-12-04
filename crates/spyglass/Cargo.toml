@@ -47,6 +47,5 @@ imgui-glow-renderer = { git = "https://github.com/imgui-rs/imgui-glow-renderer.g
 imgui = { version = "0.12.0", git = "https://github.com/imgui-rs/imgui-rs" }
 input-event-codes = "6.2.0"
 
-
 [lints]
 workspace = true

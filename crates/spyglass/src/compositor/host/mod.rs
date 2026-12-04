@@ -12,6 +12,7 @@ use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::{debug, error, info};
 use wayland_client::WEnum;
+use wayland_client::protocol::wl_keyboard::KeyState;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_pointer::ButtonState;
@@ -71,6 +72,7 @@ use wayland_protocols::{
 
 use crate::compositor::app::GuestRequest;
 use crate::compositor::host::presenter::HostPresenter;
+use crate::compositor::host::presenter::evdev_to_imgui;
 use crate::compositor::{APP_ID, app::HostEvent};
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
@@ -856,11 +858,19 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 state: WEnum::Value(key_state),
                 time,
                 ..
-            } => state.events.push(HostEvent::KeyboardKey {
-                key,
-                state: key_state,
-                time,
-            }),
+            } => {
+                state.events.push(HostEvent::KeyboardKey {
+                    key,
+                    state: key_state,
+                    time,
+                });
+
+                state
+                    .presenter
+                    .state
+                    .keys
+                    .push((key, key_state == KeyState::Pressed));
+            }
             wl_keyboard::Event::Modifiers {
                 mods_depressed,
                 mods_latched,
