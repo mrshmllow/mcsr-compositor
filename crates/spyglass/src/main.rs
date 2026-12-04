@@ -9,6 +9,7 @@ use crate::{
 mod cli;
 mod compositor;
 mod config;
+mod error;
 mod xkb_state;
 
 fn init_tracing() {
@@ -19,7 +20,7 @@ fn init_tracing() {
     tracing::subscriber::set_global_default(subscriber).expect("setting default subscriber failed");
 }
 
-fn main() -> Result<(), anyhow::Error> {
+fn main() -> miette::Result<()> {
     init_tracing();
 
     let args = Cli::parse();

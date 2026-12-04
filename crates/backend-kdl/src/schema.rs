@@ -191,7 +191,7 @@ impl FromStr for Binding {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        crate::spyglass::config::host::deserialize_binding(&s)
+        crate::spyglass::config::host::deserialize_binding(s)
     }
 }
 

@@ -75,6 +75,7 @@ use wayland_protocols::{
 
 use crate::compositor::app::GuestRequest;
 use crate::compositor::{APP_ID, app::HostEvent, colour::premultiply};
+use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
 trait Global: Proxy + 'static {
@@ -145,6 +146,7 @@ pub struct HostWindow {
     pub phase: Phase,
 }
 /// the outer window
+#[expect(clippy::struct_excessive_bools)]
 pub struct Host {
     events: Vec<HostEvent>,
     pub window: HostWindow,
@@ -195,7 +197,7 @@ impl Host {
         connection: Connection,
         bg_colour: Rgba<u8>,
         xkb_state: Arc<Mutex<XkbState>>,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, SpyglassError> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
         let surface = compositor.create_surface(qh, ());
 
@@ -413,7 +415,7 @@ impl Host {
         self.unlock_pointer();
     }
 
-    fn warp_pointer(&mut self, pos: Point<f64, Logical>) {
+    fn warp_pointer(&self, pos: Point<f64, Logical>) {
         let Some(serial) = self.latest_wl_pointer_enter_serial else {
             error!("could not warp pointer: no serial");
             return;
@@ -426,9 +428,9 @@ impl Host {
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");
-            warp.warp_pointer(&self.surface, &pointer, pos.x, pos.y, serial);
+            warp.warp_pointer(&self.surface, pointer, pos.x, pos.y, serial);
             return;
-        };
+        }
 
         if let Some(ref lock) = self.locked_pointer {
             debug!("warped via set_cursor_position_hint");
@@ -436,7 +438,7 @@ impl Host {
             // the cursor position hint does not send unless surface is committed
             self.surface.commit();
             return;
-        };
+        }
 
         error!("could not warp pointer: no locked pointer");
     }
@@ -859,7 +861,7 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     mods_latched,
                     mods_locked,
                     group,
-                })
+                });
             }
             wl_keyboard::Event::Leave {
                 serial: _,
@@ -939,7 +941,7 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Host {
     }
 }
 
-fn bind<I>(globals: &GlobalList, qh: &QueueHandle<Host>) -> anyhow::Result<I>
+fn bind<I>(globals: &GlobalList, qh: &QueueHandle<Host>) -> Result<I, SpyglassError>
 where
     I: Proxy + 'static + Global,
     Host: Dispatch<I, ()>,
@@ -947,7 +949,11 @@ where
     let name = I::interface().name;
     globals
         .bind(qh, I::MIN_VERSION..=I::interface().version, ())
-        .map_err(|e| anyhow::anyhow!("host compositor: {name} (need v{}+): {e}", I::MIN_VERSION))
+        .map_err(|e| SpyglassError::HostBindError {
+            name,
+            min_version: I::MIN_VERSION,
+            source: e,
+        })
 }
 
 // binds a WlOutput with a minimum version of v4
@@ -1079,7 +1085,7 @@ pub struct HostPresenter {
 }
 
 impl HostPresenter {
-    pub fn new(surface: &WlSurface, connection: &Connection) -> anyhow::Result<Self> {
+    pub fn new(surface: &WlSurface, connection: &Connection) -> Result<Self, SpyglassError> {
         let egl_window = WlEglSurface::new(surface.id(), 1, 1)?;
 
         let wl_display = connection.backend().display_ptr().cast();
@@ -1128,7 +1134,7 @@ impl HostPresenter {
         size: Size<i32, Logical>,
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget),
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), SpyglassError> {
         let Self {
             egl_surface,
             renderer,

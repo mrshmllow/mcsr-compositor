@@ -8,7 +8,6 @@ use smithay::{
     },
 };
 
-use anyhow::Context;
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
@@ -61,6 +60,7 @@ use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
 };
+use crate::error::SpyglassError;
 
 const KEYCODE_OFFSET: u32 = 8;
 
@@ -118,7 +118,7 @@ impl Guest {
         dmabuf_formats: &FormatSet,
         main_device: Option<u64>,
         advertise_pointer_warp: bool,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, SpyglassError> {
         let mode = Mode {
             size: (1, 1).into(),
             refresh: 0,
@@ -158,7 +158,7 @@ impl Guest {
                 // default the device to 0 if unknown
                 DmabufFeedbackBuilder::new(main_device.unwrap_or(0) as _, dmabuf_formats.iter().copied())
                     .build()
-                    .context("failed to build dmabuf feedback")?;
+                    .map_err(SpyglassError::DmabufFeedbackError)?;
 
             Some(dmabuf_state.create_global_with_default_feedback::<Self>(display, &feedback))
         };

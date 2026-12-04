@@ -4,8 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use anyhow::Context;
-use miette::{LabeledSpan, SourceCode};
+use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use tracing::{info, instrument};
 use wasmtime::{
     Engine, Store,
@@ -13,7 +12,7 @@ use wasmtime::{
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::{cli::ConfigPlugin, xkb_state::XkbState};
+use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 wasmtime::component::bindgen!({
     world: "backend",
@@ -65,75 +64,171 @@ impl spyglass::config::host::Host for ConfigEngineState {
     }
 }
 
-impl miette::Diagnostic for Diagnostic {
+/// A miette diagnostic converted from the wasm's `diagnostic-tree`.
+///
+/// Because wit does not have recursive types, we allocate an area.
+#[derive(Debug)]
+pub struct WitDiagnostic {
+    diagnostic: Diagnostic,
+    related: Vec<Self>,
+    source: Option<NamedSource<String>>,
+}
+
+impl WitDiagnostic {
+    fn new(tree: DiagnosticTree) -> Self {
+        let mut arena: Vec<_> = tree
+            .diagnostics
+            .into_iter()
+            .map(Self::from_record)
+            .map(Some)
+            .collect();
+
+        Self::resolve(&mut arena, tree.top_level as usize)
+    }
+
+    fn from_record(diagnostic: Diagnostic) -> Self {
+        let source = diagnostic
+            .source_name
+            .clone()
+            .zip(diagnostic.source_text.clone())
+            .map(|(name, text)| NamedSource::new(name, text));
+
+        Self {
+            diagnostic,
+            related: Vec::new(),
+            source,
+        }
+    }
+
+    /// Recursively resolves a node and its `related` diagnostics out of the arena, by index.
+    fn resolve(arena: &mut [Option<Self>], index: usize) -> Self {
+        let Self {
+            diagnostic, source, ..
+        } = arena[index]
+            .take()
+            .expect("diagnostic tree to contain its stated indexes");
+
+        let related = diagnostic
+            .related
+            .iter()
+            .map(|&index| Self::resolve(arena, index as usize))
+            .collect();
+
+        Self {
+            diagnostic,
+            related,
+            source,
+        }
+    }
+}
+
+impl miette::Diagnostic for WitDiagnostic {
     fn code<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
-        self.code.as_ref().map(|c| Box::new(c) as Box<dyn Display>)
+        self.diagnostic
+            .code
+            .as_ref()
+            .map(|c| Box::new(c) as Box<dyn Display>)
     }
     fn help<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
-        self.help.as_ref().map(|h| Box::new(h) as Box<dyn Display>)
+        self.diagnostic
+            .help
+            .as_ref()
+            .map(|h| Box::new(h) as Box<dyn Display>)
     }
     fn url<'a>(&'a self) -> Option<Box<dyn Display + 'a>> {
-        self.url.as_ref().map(|u| Box::new(u) as Box<dyn Display>)
+        self.diagnostic
+            .url
+            .as_ref()
+            .map(|u| Box::new(u) as Box<dyn Display>)
     }
     fn severity(&self) -> Option<miette::Severity> {
-        self.severity.map(|severity| match severity {
+        self.diagnostic.severity.map(|severity| match severity {
             Severity::Advice => miette::Severity::Advice,
             Severity::Warning => miette::Severity::Warning,
             Severity::Error => miette::Severity::Error,
         })
     }
     fn source_code(&self) -> Option<&dyn SourceCode> {
-        // self.source.as_ref().map(|s| s as &dyn SourceCode)
-        None
+        self.source.as_ref().map(|src| src as &dyn SourceCode)
     }
     fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        // todo: fix
-        // Some(Box::new(self.labels.iter().cloned()))
-        None
+        let labels = self.diagnostic.labels.as_slice();
+        if labels.is_empty() {
+            return None;
+        }
+
+        Some(Box::new(labels.iter().map(|label| {
+            LabeledSpan::new(
+                label.text.clone(),
+                label.offset as usize,
+                label.len as usize,
+            )
+        })))
     }
     fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn miette::Diagnostic> + 'a>> {
-        // Some(Box::new(self.related.iter().map(|d| d as &dyn Diagnostic)))
-        None
+        if self.related.is_empty() {
+            return None;
+        }
+
+        Some(Box::new(
+            self.related.iter().map(|d| d as &dyn miette::Diagnostic),
+        ))
     }
 }
 
+impl std::fmt::Display for WitDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.diagnostic.message)
+    }
+}
+
+impl std::error::Error for WitDiagnostic {}
+
 impl ConfigEngine {
     #[instrument(ret)]
-    pub(crate) fn resolve_config_plugin(plugin: ConfigPlugin) -> anyhow::Result<PathBuf> {
+    pub(crate) fn resolve_config_plugin(
+        plugin: ConfigPlugin,
+    ) -> miette::Result<PathBuf, SpyglassError> {
         match plugin {
             ConfigPlugin::Custom(str) => Ok(PathBuf::from(str)),
-            _ => unimplemented!("builtin paths are not implemented yet :("),
+            ConfigPlugin::BuiltinKdl => unimplemented!("builtin paths are not implemented yet :("),
         }
     }
 
     #[instrument(ret)]
-    pub(crate) fn get_ensure_user_config_directory() -> anyhow::Result<PathBuf> {
+    pub(crate) fn get_ensure_user_config_directory() -> miette::Result<PathBuf> {
         let xdg_dirs = xdg::BaseDirectories::with_prefix("spyglass");
-        let config_dir = xdg_dirs.get_config_home().context("could not get HOME")?;
-        std::fs::create_dir_all(&config_dir).context("creating config directory")?;
+        let config_dir = xdg_dirs
+            .get_config_home()
+            .ok_or_else(|| miette::miette!("could not get HOME"))?;
+        std::fs::create_dir_all(&config_dir)
+            .into_diagnostic()
+            .wrap_err("creating config directory")?;
 
         Ok(config_dir)
     }
 
     #[instrument()]
-    pub(crate) fn new(plugin: ConfigPlugin) -> anyhow::Result<Self> {
+    pub(crate) fn new(plugin: ConfigPlugin) -> miette::Result<Self, SpyglassError> {
         let engine = Engine::default();
 
-        let component = Component::from_file(&engine, Self::resolve_config_plugin(plugin)?)?;
+        let component = Component::from_file(&engine, Self::resolve_config_plugin(plugin)?)
+            .map_err(SpyglassError::WasmError)?;
         let mut linker = Linker::<ConfigEngineState>::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(SpyglassError::WasmError)?;
 
-        Backend::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut ConfigEngineState| {
-            state
-        })?;
+        Backend::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut ConfigEngineState| state)
+            .map_err(SpyglassError::WasmError)?;
 
         let mut builder = WasiCtx::builder();
 
-        builder.preopened_dir(
-            Self::get_ensure_user_config_directory().expect("could not get HOME"),
-            "/config",
-            FsPerms::ReadWrite,
-        )?;
+        builder
+            .preopened_dir(
+                Self::get_ensure_user_config_directory().expect("could not get HOME"),
+                "/config",
+                FsPerms::ReadWrite,
+            )
+            .map_err(SpyglassError::WasmError)?;
 
         let mut store = Store::new(
             &engine,
@@ -143,20 +238,26 @@ impl ConfigEngine {
             },
         );
 
-        let instance = linker.instantiate(&mut store, &component)?;
+        let instance = linker
+            .instantiate(&mut store, &component)
+            .map_err(SpyglassError::WasmError)?;
 
-        let tick_func: TypedFunc<(), (Result<(), String>,)> =
-            instance.get_typed_func(&mut store, "tick")?;
+        let tick_func: TypedFunc<(), (Result<(), String>,)> = instance
+            .get_typed_func(&mut store, "tick")
+            .map_err(SpyglassError::WasmError)?;
 
         let init_func: TypedFunc<
             (),
-            (Result<spyglass::config::types::Initial, spyglass::config::types::Diagnostic>,),
-        > = instance.get_typed_func(&mut store, "init")?;
+            (Result<spyglass::config::types::Initial, spyglass::config::types::DiagnosticTree>,),
+        > = instance
+            .get_typed_func(&mut store, "init")
+            .map_err(SpyglassError::WasmError)?;
 
         let result = init_func
-            .call(&mut store, ())?
+            .call(&mut store, ())
+            .map_err(SpyglassError::WasmError)?
             .0
-            .map_err(|err| anyhow::anyhow!("config init failed: {err}"))?;
+            .map_err(WitDiagnostic::new)?;
 
         info!(init_ret = ?result);
 

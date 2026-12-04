@@ -1946,7 +1946,6 @@ dependencies = [
 name = "spyglass"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "calloop",
  "calloop-wayland-source",
  "clap",
@@ -1955,6 +1954,7 @@ dependencies = [
  "rgb",
  "rustix 1.1.6",
  "smithay",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
  "wasmtime",

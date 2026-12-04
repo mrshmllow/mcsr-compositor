@@ -1,4 +1,6 @@
 #![feature(default_field_values)]
+// `wit_bindgen`'s generated code triggers this, see the `generate!` call below
+#![allow(clippy::same_length_and_capacity)]
 
 use std::default::Default;
 use std::{
@@ -23,8 +25,20 @@ wit_bindgen::generate!({
     },
 });
 
-fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>) -> Diagnostic {
-    Diagnostic {
+fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>, vec: &mut Vec<Diagnostic>) -> u32 {
+    let mut related_indexes = Vec::new();
+    if let Some(related) = d.related() {
+        for dr in related {
+            let inserted_index = to_wit(dr, None, vec);
+
+            related_indexes.push(inserted_index);
+        }
+    }
+
+    let new_inserted_at =
+        u32::try_from(vec.len()).expect("more diagnostics than fit into a `u32` index");
+
+    vec.push(Diagnostic {
         message: d.to_string(),
         code: d.code().map(|c| c.to_string()),
         help: d.help().map(|h| h.to_string()),
@@ -42,10 +56,23 @@ fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>) -> Diagnostic {
             .flatten()
             .map(|l| Label {
                 text: l.label().map(str::to_owned),
-                offset: l.offset() as u32,
-                len: l.len() as u32,
+                offset: u32::try_from(l.offset()).unwrap_or(u32::MAX),
+                len: u32::try_from(l.len()).unwrap_or(u32::MAX),
             })
             .collect(),
+        related: related_indexes,
+    });
+
+    new_inserted_at
+}
+
+fn to_wit_tree(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>) -> DiagnosticTree {
+    let mut diagnostics = Vec::new();
+    let top_level = to_wit(d, src, &mut diagnostics);
+
+    DiagnosticTree {
+        top_level,
+        diagnostics,
     }
 }
 
@@ -53,6 +80,8 @@ fn get_config_path() -> PathBuf {
     Path::new("/config/config.kdl").to_path_buf()
 }
 
+// the real implementation is commented out below, which can fail
+#[expect(clippy::unnecessary_wraps)]
 fn write_default_kdl() -> miette::Result<KdlConfig> {
     Ok(KdlConfig::default())
     // let path = get_config_path();
@@ -80,31 +109,35 @@ fn write_default_kdl() -> miette::Result<KdlConfig> {
 struct Component;
 
 impl Guest for Component {
-    fn init() -> ::core::result::Result<Initial, Diagnostic> {
-        Self::init().map_err(|err| to_wit(err.as_ref(), None))
+    fn init() -> ::core::result::Result<Initial, DiagnosticTree> {
+        Self::init()
     }
 
     fn tick() -> ::core::result::Result<(), _rt::String> {
         Ok(())
     }
 
-    fn on_keycode(binding: Binding) -> bool {
+    fn on_keycode(_binding: Binding) -> bool {
         todo!()
     }
 }
 
 impl Component {
-    fn init() -> miette::Result<Initial> {
+    fn init() -> ::core::result::Result<Initial, DiagnosticTree> {
         let config_path = get_config_path();
+        let name = config_path.to_string_lossy();
 
         let config: KdlConfig = if config_path.exists() {
             let string = fs::read_to_string(&config_path)
                 .into_diagnostic()
-                .wrap_err("could not read config.kdl")?;
+                .wrap_err("could not read config.kdl")
+                .map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
-            knus::parse(config_path.to_str().unwrap(), &string)?
+            // the config source is passed so the parse error's labels can point at it
+            knus::parse(&name, &string)
+                .map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
         } else {
-            write_default_kdl()?
+            write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
         };
 
         log(&format!("{config:?}"));

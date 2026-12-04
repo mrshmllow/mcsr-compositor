@@ -59,7 +59,12 @@ interface types {
         source-name: option<string>,
         source-text: option<string>,
         labels: list<label>,
-        // related: list<related-diagnostic>,
+        related: list<u32>,
+    }
+
+    record diagnostic-tree {
+        top-level: u32,
+        diagnostics: list<diagnostic>,
     }
 }
 
@@ -77,11 +82,12 @@ world backend {
     use types.{binding};
     use types.{initial};
 
+    use types.{diagnostic-tree};
     use types.{diagnostic};
     use types.{label};
     use types.{severity};
 
-    export init: func() -> result<initial, diagnostic>;
+    export init: func() -> result<initial, diagnostic-tree>;
     export tick: func() -> result<_, string>;
 
     export on-keycode: func(binding: binding) -> bool;

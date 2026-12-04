@@ -5,7 +5,6 @@ mod host;
 
 use std::process::{Command, Stdio};
 
-use anyhow::Context;
 use calloop::EventLoop;
 use rgb::Rgba;
 use smithay::reexports::wayland_server::Display;
@@ -14,11 +13,12 @@ use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
+use crate::error::SpyglassError;
 
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
-pub fn run(config: ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
+pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -44,9 +44,9 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> anyhow::Result<()> {
     )?;
     host.show();
 
-    let (first, rest) = arguments
-        .split_first()
-        .context("wrap did not have enough arguments")?;
+    let Some((first, rest)) = arguments.split_first() else {
+        return Err(SpyglassError::MissingCommand);
+    };
 
     let mut app = App {
         host,

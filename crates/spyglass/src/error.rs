@@ -1,0 +1,96 @@
+use miette::Diagnostic;
+use thiserror::Error;
+
+#[derive(Error, Diagnostic, Debug)]
+pub enum SpyglassError {
+    #[error(transparent)]
+    #[diagnostic()]
+    WasmError(#[from] wasmtime::Error),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    CalloopError(#[from] calloop::error::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ConfigPluginError(#[from] crate::config::WitDiagnostic),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    HostWaylandConnectError(#[from] wayland_client::ConnectError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    HostWaylandGlobalError(#[from] wayland_client::globals::GlobalError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    HostWaylandInitError(#[from] smithay::reexports::wayland_server::backend::InitError),
+
+    /// a host compositor global could not be bound
+    #[error("host compositor: {name} (need v{min_version}+): {source}")]
+    #[diagnostic()]
+    HostBindError {
+        name: &'static str,
+        min_version: u32,
+        #[source]
+        source: wayland_client::globals::BindError,
+    },
+
+    /// the wayland listening socket could not be bound
+    #[error("failed to create a listening socket")]
+    #[diagnostic()]
+    SocketBindError(#[from] smithay::reexports::wayland_server::BindError),
+
+    /// an event source could not be registered with the event loop
+    #[error("failed to register event source")]
+    #[diagnostic()]
+    SourceRegistrationError(#[source] calloop::Error),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    IoError(#[from] std::io::Error),
+
+    /// guest dmabuf feedback could not be built
+    #[error("failed to build dmabuf feedback")]
+    #[diagnostic()]
+    DmabufFeedbackError(#[source] std::io::Error),
+
+    /// no command was passed to wrap
+    #[error("wrap did not have enough arguments")]
+    #[diagnostic()]
+    MissingCommand,
+
+    #[error(transparent)]
+    #[diagnostic()]
+    KeyboardError(#[from] smithay::input::keyboard::Error),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    WaylandEglError(#[from] wayland_egl::Error),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    EglError(#[from] smithay::backend::egl::Error),
+
+    /// raw EGL error, e.g. from [`smithay::backend::egl::EGLSurface::new`]
+    #[error(transparent)]
+    #[diagnostic()]
+    EglRawError(#[from] smithay::backend::egl::EGLError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    EglSwapBuffersError(#[from] smithay::backend::egl::SwapBuffersError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    GlesError(#[from] smithay::backend::renderer::gles::GlesError),
+}
+
+// calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert
+// into into `calloop::Error`.
+impl<S> From<calloop::InsertError<S>> for SpyglassError {
+    fn from(error: calloop::InsertError<S>) -> Self {
+        Self::SourceRegistrationError(error.error)
+    }
+}

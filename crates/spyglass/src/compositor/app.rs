@@ -1,6 +1,5 @@
 use std::{ffi::OsString, os::unix::net::UnixStream, sync::Arc};
 
-use anyhow::Context;
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
@@ -9,7 +8,7 @@ use smithay::{
     utils::{Logical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
-use tracing::{error, info};
+use tracing::error;
 use wayland_client::{
     EventQueue,
     protocol::{
@@ -25,6 +24,7 @@ use crate::{
         host::{Host, OutputInfo},
     },
     config::ConfigEngine,
+    error::SpyglassError,
 };
 
 /// host -> guest events (outer window -> minecraft)
@@ -116,7 +116,7 @@ impl App {
         display: Display<Guest>,
         queue: EventQueue<Host>,
         handle: &LoopHandle<Self>,
-    ) -> anyhow::Result<OsString> {
+    ) -> Result<OsString, SpyglassError> {
         handle.insert_source(
             WaylandSource::new(self.host.connection.clone(), queue),
             |(), queue, app: &mut Self| {
@@ -142,8 +142,7 @@ impl App {
             },
         )?;
 
-        let socket =
-            ListeningSocketSource::new_auto().context("failed to create a listening socket")?;
+        let socket = ListeningSocketSource::new_auto()?;
         let socket_name = socket.socket_name().to_owned();
 
         handle
@@ -159,13 +158,14 @@ impl App {
                 if let Err(err) = state.guest.display.insert_client(client, data) {
                     error!("failed to insert wayland client: {err}");
                 }
-            })
-            .context("failed to register the listening socket")?;
+            })?;
 
         Ok(socket_name)
     }
 
-    pub(crate) fn pump(&mut self) -> anyhow::Result<()> {
+    // todo: propagate errors
+    #[expect(clippy::unnecessary_wraps)]
+    pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
             self.guest.handle(ev);
         }

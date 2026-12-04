@@ -63,7 +63,7 @@ impl XkbState {
             (xkb::MOD_NAME_LOGO, Modifiers::LOGO),
         ] {
             if state.mod_name_is_active(m, xkb::STATE_MODS_EFFECTIVE) {
-                modifiers = modifiers | modifier;
+                modifiers |= modifier;
             }
         }
 
