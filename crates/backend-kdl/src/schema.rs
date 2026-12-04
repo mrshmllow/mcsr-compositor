@@ -142,7 +142,7 @@ pub struct Mirror {
     pub colour_keys: Vec<ColourKey>,
 }
 
-#[derive(Debug, PartialEq, Default, knus::Decode)]
+#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
 pub struct Resolution(#[knus(argument)] i32, #[knus(argument)] i32);
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]

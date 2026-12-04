@@ -48,12 +48,8 @@ impl XkbState {
     }
 
     pub fn event_binding(&self, evdev_key: u32) -> Option<Binding> {
-        let Some(ref state) = self.state else {
-            return None;
-        };
-        let Some(ref keymap) = self.keymap else {
-            return None;
-        };
+        let state = self.state.as_ref()?;
+        let keymap = self.keymap.as_ref()?;
 
         let mut modifiers = Modifiers::default();
         for (m, modifier) in [

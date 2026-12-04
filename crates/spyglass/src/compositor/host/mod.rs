@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::{ffi::c_void, sync::Arc};
 
@@ -187,7 +188,7 @@ pub struct Host {
 
     qh: QueueHandle<Self>,
 
-    xkb_state: Arc<Mutex<XkbState>>,
+    xkb_state: Rc<Mutex<XkbState>>,
 }
 
 impl Host {
@@ -196,7 +197,7 @@ impl Host {
         qh: &QueueHandle<Self>,
         connection: Connection,
         bg_colour: Rgba<u8>,
-        xkb_state: Arc<Mutex<XkbState>>,
+        xkb_state: Rc<Mutex<XkbState>>,
     ) -> Result<Self, SpyglassError> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
         let surface = compositor.create_surface(qh, ());

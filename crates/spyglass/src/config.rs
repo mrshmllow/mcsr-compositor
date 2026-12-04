@@ -1,8 +1,5 @@
-use std::{
-    fmt::Display,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::rc::Rc;
+use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use tracing::{info, instrument};
@@ -34,7 +31,7 @@ pub struct ConfigEngine {
         (Result<bool, spyglass::config::types::DiagnosticTree>,),
     >,
 
-    pub(crate) xkb_state: Arc<Mutex<XkbState>>,
+    pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 }
 
 struct ConfigEngineState {
@@ -274,7 +271,8 @@ impl ConfigEngine {
             .call(&mut store, ())
             .map_err(SpyglassError::WasmError)?
             .0
-            .map_err(WitDiagnostic::new)?;
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?;
 
         info!(init_ret = ?result);
 
@@ -283,7 +281,7 @@ impl ConfigEngine {
             store,
             tick_func,
             initial: result,
-            xkb_state: Arc::new(Mutex::new(XkbState::new())),
+            xkb_state: Rc::new(Mutex::new(XkbState::new())),
             on_key_pressed_func,
             on_key_released_func,
         })
@@ -298,7 +296,8 @@ impl ConfigEngine {
             .call(&mut self.store, (binding,))
             .map_err(SpyglassError::CallingWasmFuncError)?
             .0
-            .map_err(WitDiagnostic::new)?)
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?)
     }
 
     pub(crate) fn on_key_released(
@@ -310,7 +309,8 @@ impl ConfigEngine {
             .call(&mut self.store, (binding,))
             .map_err(SpyglassError::CallingWasmFuncError)?
             .0
-            .map_err(WitDiagnostic::new)?)
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?)
     }
 
     pub(crate) fn tick(

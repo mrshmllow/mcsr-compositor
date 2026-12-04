@@ -17,7 +17,7 @@ pub enum SpyglassError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
-    ConfigPluginError(#[from] crate::config::WitDiagnostic),
+    ConfigPluginError(#[from] Box<crate::config::WitDiagnostic>),
 
     #[error(transparent)]
     #[diagnostic()]

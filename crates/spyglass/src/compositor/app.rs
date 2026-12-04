@@ -10,7 +10,7 @@ use smithay::{
 };
 use tracing::error;
 use wayland_client::{
-    DispatchError, EventQueue,
+    EventQueue,
     protocol::{
         wl_keyboard::KeyState,
         wl_pointer::{Axis, AxisRelativeDirection, AxisSource, ButtonState},
@@ -166,7 +166,6 @@ impl App {
         Ok(socket_name)
     }
 
-    #[expect(clippy::unnecessary_wraps)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
             if let HostEvent::KeyboardKey { key, state, .. } = ev {
@@ -189,7 +188,7 @@ impl App {
                 } else {
                     // binding could not be created, so, just pass it through
                     self.guest.handle(ev);
-                };
+                }
 
                 continue;
             }
