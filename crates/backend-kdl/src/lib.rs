@@ -10,10 +10,7 @@ use std::{
 
 use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
-use crate::{
-    schema::{Colour, KdlConfig},
-    spyglass::config::host::log,
-};
+use crate::{schema::KdlConfig, spyglass::config::host::log};
 
 mod schema;
 
@@ -110,20 +107,6 @@ struct Component;
 
 impl Guest for Component {
     fn init() -> ::core::result::Result<Initial, DiagnosticTree> {
-        Self::init()
-    }
-
-    fn tick() -> ::core::result::Result<(), _rt::String> {
-        Ok(())
-    }
-
-    fn on_keycode(_binding: Binding) -> bool {
-        todo!()
-    }
-}
-
-impl Component {
-    fn init() -> ::core::result::Result<Initial, DiagnosticTree> {
         let config_path = get_config_path();
         let name = config_path.to_string_lossy();
 
@@ -133,20 +116,29 @@ impl Component {
                 .wrap_err("could not read config.kdl")
                 .map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
-            // the config source is passed so the parse error's labels can point at it
-            knus::parse(&name, &string)
-                .map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
+            knus::parse(&name, &string).map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
         } else {
             write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
         };
 
         log(&format!("{config:?}"));
 
-        let Colour::Rgba { r, g, b, a } = config.base.theme.background;
-
         Ok(Initial {
-            background: spyglass::config::types::Rgba { r, g, b, a },
+            background: spyglass::config::types::Rgba {
+                r: config.base.theme.background.r,
+                g: config.base.theme.background.g,
+                b: config.base.theme.background.b,
+                a: config.base.theme.background.a,
+            },
         })
+    }
+
+    fn tick() -> ::core::result::Result<(), _rt::String> {
+        Ok(())
+    }
+
+    fn on_keycode(_binding: Binding) -> bool {
+        todo!()
     }
 }
 

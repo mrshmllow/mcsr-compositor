@@ -1,5 +1,7 @@
 use std::str::FromStr;
 
+use hex_color::HexColor;
+
 use crate::Binding;
 
 #[derive(Default, Debug, PartialEq, knus::Decode)]
@@ -33,23 +35,7 @@ pub struct Input {
     pub always_confine_pointer: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, knus::Decode)]
-pub enum Colour {
-    Rgba { r: u8, g: u8, b: u8, a: u8 },
-}
-
-impl Default for Colour {
-    fn default() -> Self {
-        Self::Rgba {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0,
-        }
-    }
-}
-
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Debug, PartialEq, Eq, knus::DecodeScalar)]
 pub enum Anchor {
     TopLeft,
     Top,
@@ -91,19 +77,32 @@ pub struct Remap {
     pub remapped: Binding,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
-pub enum CursorShape {
+#[derive(Default, Debug, PartialEq, Eq, knus::DecodeScalar)]
+pub enum CursorShapeValue {
     #[default]
     Default,
     Crosshair,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+pub struct NinbAnchor {
+    #[knus(argument, default)]
+    pub anchor: Anchor,
+}
+
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+pub struct CursorShape {
+    #[knus(argument, default)]
+    pub shape: CursorShapeValue,
+}
+
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Theme {
+    #[knus(property, str)]
+    pub background: HexColor,
+
     #[knus(child)]
-    pub background: Colour,
-    #[knus(child)]
-    pub ninb_anchor: Anchor,
+    pub ninb_anchor: NinbAnchor,
 
     #[knus(child)]
     pub cursor_shape: CursorShape,
@@ -123,10 +122,10 @@ pub struct Dimensions {
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct ColourKey {
-    #[knus(child)]
-    pub input: Colour,
-    #[knus(child)]
-    pub output: Colour,
+    #[knus(argument, str)]
+    pub input: HexColor,
+    #[knus(argument, str)]
+    pub output: HexColor,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
@@ -144,7 +143,7 @@ pub struct Mirror {
 }
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
-struct Resolution(#[knus(argument)] i32, #[knus(argument)] i32);
+pub struct Resolution(#[knus(argument)] i32, #[knus(argument)] i32);
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Scene {
