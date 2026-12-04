@@ -10,7 +10,8 @@ use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::ImportDma;
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTarget};
+use smithay::backend::renderer::gles::GlesTarget;
+use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
 use smithay::egl_platform;
 use smithay::output::Mode;
@@ -519,7 +520,7 @@ impl Host {
         self.show_cursor();
     }
 
-    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget)) {
+    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget)) {
         let Phase::Mapped { size } = self.window.phase else {
             return;
         };
@@ -1080,7 +1081,7 @@ unsafe impl EGLNativeSurface for WlEglWindow {
 
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
-    pub renderer: GlesRenderer,
+    pub renderer: GlowRenderer,
     /// device the renderer allocates on
     pub(crate) main_device: Option<u64>,
 }
@@ -1117,7 +1118,7 @@ impl HostPresenter {
             .and_then(|device| device.try_get_render_node().ok().flatten())
             .map(|node| node.dev_id());
 
-        let renderer = unsafe { GlesRenderer::new(context)? };
+        let renderer = unsafe { GlowRenderer::new(context)? };
 
         Ok(Self {
             egl_surface,
@@ -1134,7 +1135,7 @@ impl HostPresenter {
         &mut self,
         size: Size<i32, Logical>,
         bg_colour: Rgba<u8>,
-        draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget),
+        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget),
     ) -> Result<(), SpyglassError> {
         let Self {
             egl_surface,

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use smithay::{
+    backend::renderer::{gles::GlesTarget, glow::GlowRenderer},
     input::pointer::RelativeMotionEvent,
     wayland::{
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -14,10 +15,7 @@ use smithay::{
         input::{
             Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState, Keycode,
         },
-        renderer::{
-            Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions,
-            gles::{GlesRenderer, GlesTarget},
-        },
+        renderer::{Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions},
     },
     delegate_dispatch2,
     input::{
@@ -497,7 +495,7 @@ impl Guest {
     }
 
     #[instrument(skip(self))]
-    pub(crate) fn drain_imports(&mut self, renderer: &mut GlesRenderer) {
+    pub(crate) fn drain_imports(&mut self, renderer: &mut GlowRenderer) {
         for (dmabuf, notifier) in std::mem::take(&mut self.pending_imports) {
             match renderer.import_dmabuf(&dmabuf, None) {
                 Ok(_) => {
@@ -514,7 +512,7 @@ impl Guest {
     }
 
     #[instrument(skip_all)]
-    pub(crate) fn render(&self, r: &mut GlesRenderer, target: &mut GlesTarget) {
+    pub(crate) fn render(&self, r: &mut GlowRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
             debug!("no buffer");
             return;

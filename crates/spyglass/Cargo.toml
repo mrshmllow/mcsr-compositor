@@ -13,6 +13,7 @@ rustix = { version = "1", features = ["fs", "mm", "net"] }
 smithay = { git = "https://github.com/Smithay/smithay", branch = "master", default-features = false, features = [
   "wayland_frontend",
   "renderer_gl",
+  "renderer_glow",
   "xwayland",
   "backend_drm",
   "backend_egl",
