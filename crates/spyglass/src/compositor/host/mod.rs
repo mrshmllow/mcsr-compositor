@@ -72,7 +72,6 @@ use wayland_protocols::{
 
 use crate::compositor::app::GuestRequest;
 use crate::compositor::host::presenter::HostPresenter;
-use crate::compositor::host::presenter::evdev_to_imgui;
 use crate::compositor::{APP_ID, app::HostEvent};
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
