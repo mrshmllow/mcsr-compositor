@@ -131,6 +131,7 @@ impl HostPresenter {
 
     /// Gets & Sets the restored timestamp and will affect deltatime
     /// Consumes the current input state
+    #[expect(clippy::cast_possible_truncation)]
     fn update_imgui_io(&mut self, size: Size<f64, Logical>) {
         let dt = self.get_set_delta_time();
 
@@ -171,7 +172,6 @@ impl HostPresenter {
         self.state.scroll = (0.0, 0.0);
     }
 
-    #[expect(clippy::cast_possible_truncation)]
     pub(crate) fn draw(
         &mut self,
         size: Size<i32, Logical>,
@@ -277,7 +277,7 @@ fn to_color(colour: Rgba<u8>) -> Color32F {
 }
 
 #[expect(clippy::too_many_lines)]
-pub(crate) fn evdev_to_imgui(code: u32) -> Option<Key> {
+pub const fn evdev_to_imgui(code: u32) -> Option<Key> {
     Some(match code {
         // navigation / editing
         input_event_codes::KEY_TAB!() => Key::Tab,

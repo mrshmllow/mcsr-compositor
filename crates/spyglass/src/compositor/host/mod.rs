@@ -705,6 +705,7 @@ impl Dispatch<WlSeat, ()> for Host {
 }
 
 impl Dispatch<WlPointer, ()> for Host {
+    #[expect(clippy::too_many_lines)]
     fn event(
         state: &mut Self,
         _: &WlPointer,
@@ -767,22 +768,23 @@ impl Dispatch<WlPointer, ()> for Host {
                 axis: WEnum::Value(axis),
                 value,
             } => {
+                #[expect(clippy::cast_possible_truncation)]
                 match axis {
                     wl_pointer::Axis::HorizontalScroll => {
-                        state.presenter.state.scroll.0 -= value as f32
+                        state.presenter.state.scroll.0 -= value as f32;
                     }
                     wl_pointer::Axis::VerticalScroll => {
-                        state.presenter.state.scroll.1 -= value as f32
+                        state.presenter.state.scroll.1 -= value as f32;
                     }
                     _ => {}
-                };
+                }
 
                 state.events.push(HostEvent::PointerAxis {
                     axis,
                     value,
                     time,
                     steps: None,
-                })
+                });
             }
             wl_pointer::Event::Frame => state.events.push(HostEvent::PointerFrame),
             wl_pointer::Event::AxisSource {

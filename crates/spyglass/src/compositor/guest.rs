@@ -274,7 +274,10 @@ impl Guest {
                     error!(?err, "failed to set keymap");
                 }
             }
-            HostEvent::KeyboardEnter { .. } => {
+            HostEvent::KeyboardEnter { .. } 
+            |
+            // todo: is this necessary?
+            HostEvent::PointerLocked => {
                 // self.keyboard_handle.last_enter
             }
             HostEvent::KeyboardModifiers {
@@ -483,8 +486,6 @@ impl Guest {
                     self.deactivate_pointer_constraint(&surface);
                 }
             }
-            // todo: is this necessary?
-            HostEvent::PointerLocked => {}
         }
     }
 
