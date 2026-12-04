@@ -233,7 +233,7 @@ impl Guest {
                     self.refresh = mode.refresh;
                 }
 
-                info!(info = ?info, "got new output info");
+                debug!(info = ?info, "got new output info");
 
                 self.apply_mode();
             }

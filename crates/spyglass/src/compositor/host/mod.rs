@@ -10,6 +10,7 @@ use smithay::backend::renderer::gles::GlesTarget;
 use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
+use tracing::warn;
 use tracing::{debug, error, info};
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_keyboard::KeyState;
@@ -676,8 +677,6 @@ impl Dispatch<WlSeat, ()> for Host {
         _conn: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        info!(?event, "hi");
-
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capability),
         } = event
@@ -696,7 +695,9 @@ impl Dispatch<WlSeat, ()> for Host {
             }
 
             if capability.contains(wl_seat::Capability::Keyboard) {
-                info!("replaced keyboard");
+                if state.keyboard.is_some() {
+                    warn!("replaced keyboard");
+                }
 
                 state.keyboard = Some(proxy.get_keyboard(qh, ()));
             }
