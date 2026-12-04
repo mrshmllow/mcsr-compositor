@@ -1168,6 +1168,7 @@ impl HostPresenter {
         self.last_frame.duration_since(last)
     }
 
+    #[expect(clippy::cast_possible_truncation)]
     fn draw(
         &mut self,
         size: Size<i32, Logical>,
@@ -1188,6 +1189,8 @@ impl HostPresenter {
         draw(&mut self.renderer, &mut target);
 
         {
+            let size = size.to_f64();
+
             let io = self.imgui_context.io_mut();
             io.display_size = [size.w as f32, size.h as f32];
             io.display_framebuffer_scale = [1.0, 1.0];
