@@ -18,6 +18,7 @@ use crate::error::SpyglassError;
 pub const APP_ID: &str = "spyglass";
 
 // connect to the host compositor, and run the nested compositor
+#[expect(clippy::significant_drop_tightening)]
 pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
