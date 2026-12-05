@@ -239,7 +239,7 @@ impl Guest {
                 self.apply_mode();
             }
             HostEvent::Close => {
-                info!("should close");
+                self.send_xdg_close();
             }
             HostEvent::State(states) => {
                 trace!(states = ?states, "got states");
@@ -602,6 +602,14 @@ impl Guest {
             // mark callback as completed
             callback.done(time);
         }
+    }
+
+    fn send_xdg_close(&self) {
+        let Some(ref top_level) = self.top_level else {
+            return;
+        };
+
+        top_level.send_close();
     }
 
     fn configure_top_level(&mut self) {
