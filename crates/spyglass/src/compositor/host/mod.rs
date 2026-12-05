@@ -72,6 +72,7 @@ use wayland_protocols::{
 };
 
 use crate::compositor::app::GuestRequest;
+use crate::compositor::fit::Fit;
 use crate::compositor::host::presenter::HostPresenter;
 use crate::compositor::{APP_ID, app::HostEvent};
 use crate::error::SpyglassError;
@@ -398,7 +399,10 @@ impl Host {
             GuestRequest::PointerLock(true) => self.lock_pointer(),
             // unlocking is deferred until the end of the request batch
             GuestRequest::PointerLock(false) => self.pointer_pending_unlock = true,
-            GuestRequest::PointerWarp(pos) => self.warp_pointer(pos),
+            GuestRequest::PointerWarp {
+                guest_local,
+                guest_size,
+            } => self.warp_pointer(guest_local, guest_size),
         }
     }
 
@@ -416,7 +420,7 @@ impl Host {
         self.unlock_pointer();
     }
 
-    fn warp_pointer(&self, pos: Point<f64, Logical>) {
+    fn warp_pointer(&self, pos: Point<f64, Logical>, guest_size: Size<i32, Logical>) {
         let Some(serial) = self.latest_wl_pointer_enter_serial else {
             error!("could not warp pointer: no serial");
             return;
@@ -426,6 +430,13 @@ impl Host {
             error!("could not warp pointer: no pointer");
             return;
         };
+
+        let Phase::Mapped { size } = self.window.phase else {
+            error!("could not warp pointer: host window has not gotten a Mapped size yet");
+            return;
+        };
+
+        let pos = Fit::translate_size(size, guest_size).guest_motion_to_guest(pos);
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");

@@ -58,6 +58,7 @@ use wayland_protocols::xdg::shell::server::xdg_toplevel;
 use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
+    fit::Fit,
 };
 use crate::error::SpyglassError;
 
@@ -345,18 +346,11 @@ impl Guest {
                 let serial = SERIAL_COUNTER.next_serial();
 
                 let location = if let Some(host_size) = host_size {
-                    let translated = Guest::translate_size(host_size, self.size).to_f64();
-                    let guest_size = self.size.to_f64();
-
-                    let u = (surface_x - translated.loc.x) * (guest_size.w / translated.size.w);
-                    let v = (surface_y - translated.loc.y) * (guest_size.h / translated.size.h);
-
-                    // outside of the guest, aka inside a letterboxing bar, so just ignore
-                    if !((0.0..guest_size.w).contains(&u)) || !((0.0..guest_size.h).contains(&v)) {
+                    if let Some(motion) = Fit::translate_size(host_size, self.size).host_motion_to_guest(Point::new(surface_x, surface_y)) {
+                        motion
+                    } else {
                         return;
                     }
-
-                    Point::<f64, Logical>::new(u, v)
                 } else {
                     Point::<f64, Logical>::new(surface_x, surface_y)
                 };
@@ -531,35 +525,7 @@ impl Guest {
         }
     }
 
-    /// Takes the host size and the guest's size, and centres the guest scaled to fit inside the
-    /// host
-    pub(crate) fn translate_size<T>(
-        host: Size<i32, T>,
-        guest: Size<i32, T>,
-    ) -> Rectangle<i32, Physical> {
-        let (ow, oh, iw, ih) = (
-            i64::from(host.w),
-            i64::from(host.h),
-            i64::from(guest.w),
-            i64::from(guest.h),
-        );
-
-        let (w, h) = if ow * ih <= oh * iw {
-            // width-limited
-            (ow, (ih * ow + iw / 2) / iw)
-        } else {
-            // height-limited
-            ((iw * oh + ih / 2) / ih, oh)
-        };
-
-        Rectangle::<i32, Physical>::new(
-            Point::new(((ow - w) / 2) as i32, ((oh - h) / 2) as i32),
-            Size::new(w as i32, h as i32),
-        )
-    }
-
     /// The game renders at a configured size which may or may not be the same as the host's size
-    #[expect(clippy::cast_possible_truncation)]
     #[instrument(skip_all)]
     pub(crate) fn render(&self, r: &mut GlowRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
@@ -590,15 +556,15 @@ impl Guest {
             }
         };
 
-        let dst = Guest::translate_size(target_size, buffer_size);
+        let fit = Fit::translate_size(target_size, buffer_size);
         let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
 
         if let Err(err) = Frame::render_texture_from_to(
             &mut frame,
             &texture,
             src,
-            dst,
-            &[Rectangle::<i32, Physical>::from_size(dst.size)],
+            fit.dst,
+            &[Rectangle::<i32, Physical>::from_size(fit.dst.size)],
             &[],
             Transform::Normal,
             1.0,
@@ -756,7 +722,10 @@ impl PointerConstraintsHandler for Guest {
         _pointer: &PointerHandle<Self>,
         location: Point<f64, Logical>,
     ) {
-        self.requests.push(GuestRequest::PointerWarp(location));
+        self.requests.push(GuestRequest::PointerWarp {
+            guest_local: location,
+            guest_size: self.size,
+        });
     }
 }
 
@@ -829,7 +798,10 @@ impl PointerWarpHandler for Guest {
         pos: Point<f64, Logical>,
         _serial: smithay::utils::Serial,
     ) {
-        self.requests.push(GuestRequest::PointerWarp(pos));
+        self.requests.push(GuestRequest::PointerWarp {
+            guest_local: pos,
+            guest_size: self.size,
+        });
     }
 }
 

@@ -100,7 +100,10 @@ pub enum HostEvent {
 #[derive(Debug, Clone, Copy)]
 pub enum GuestRequest {
     PointerLock(bool),
-    PointerWarp(Point<f64, Logical>),
+    PointerWarp {
+        guest_local: Point<f64, Logical>,
+        guest_size: Size<i32, Logical>,
+    },
 }
 
 pub struct App {
