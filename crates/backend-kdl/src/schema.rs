@@ -1,8 +1,4 @@
-use std::str::FromStr;
-
 use hex_color::HexColor;
-
-use crate::Binding;
 
 #[derive(Default, Debug, PartialEq, knus::Decode)]
 pub struct Sensitivity {
@@ -56,8 +52,8 @@ pub enum Gamestate {
 
 #[derive(Debug, PartialEq, Eq, knus::Decode)]
 pub struct Bind {
-    #[knus(argument, str)]
-    pub key: Binding,
+    #[knus(argument)]
+    pub key: String,
 
     /// Only apply when game is in given state
     #[knus(argument)]
@@ -72,9 +68,9 @@ pub struct Bind {
 #[derive(Debug, PartialEq, Eq, knus::Decode)]
 pub struct Remap {
     #[knus(argument, str)]
-    pub original: Binding,
+    pub original: String,
     #[knus(argument, str)]
-    pub remapped: Binding,
+    pub remapped: String,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::DecodeScalar)]
@@ -184,14 +180,6 @@ pub struct KdlConfig {
     pub base: Scene,
     #[knus(children(name = "profile"))]
     pub profiles: Vec<Profile>,
-}
-
-impl FromStr for Binding {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        crate::spyglass::config::host::deserialize_binding(s)
-    }
 }
 
 // mod binding {

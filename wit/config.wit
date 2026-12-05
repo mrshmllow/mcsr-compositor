@@ -3,13 +3,6 @@ package spyglass:config@0.1.0;
 interface types {
     type binding-string = string;
 
-    flags modifiers { ctrl, alt, shift, logo }
-
-    record binding {
-        keysym: u32,
-        modifiers: modifiers
-    }
-
     record remaps {
         binding: binding-string,
         remap: binding-string
@@ -69,16 +62,10 @@ interface types {
 }
 
 interface host {
-    use types.{binding};
-
     log: func(msg: string);
-
-    serialize-binding: func(b: binding) -> string;
-    deserialize-binding: func(s: string) -> result<binding, string>;
 }
 
 interface plugin {
-    use types.{binding};
     use types.{initial};
 
     use types.{diagnostic-tree};
@@ -92,8 +79,7 @@ interface plugin {
         init: func() -> result<initial, diagnostic-tree>;
         tick: func() -> result<_, diagnostic-tree>;
 
-        on-key-pressed: func(binding: binding) -> result<bool, diagnostic-tree>;
-        on-key-released: func(binding: binding) -> result<bool, diagnostic-tree>;
+        get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
     }
 }
 

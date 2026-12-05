@@ -4,7 +4,6 @@
 #![expect(clippy::same_length_and_capacity)]
 
 use crate::spyglass::config::host::log;
-use crate::spyglass::config::types::Binding;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
 use std::default::Default;
@@ -21,9 +20,6 @@ mod schema;
 wit_bindgen::generate!({
     world: "backend",
     path: "../../wit",
-    additional_type_attributes: {
-        "spyglass:config/types@0.1.0/binding": [#[derive(PartialEq, Eq)]],
-    },
 });
 
 fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>, vec: &mut Vec<Diagnostic>) -> u32 {
@@ -133,12 +129,17 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         Ok(())
     }
 
-    fn on_key_pressed(&self, _binding: Binding) -> ::core::result::Result<bool, DiagnosticTree> {
-        Ok(true)
-    }
+    fn get_remap_table(
+        &self,
+    ) -> ::core::result::Result<_rt::Vec<(String, String)>, DiagnosticTree> {
+        let config = self.config.borrow();
 
-    fn on_key_released(&self, _binding: Binding) -> ::core::result::Result<bool, DiagnosticTree> {
-        Ok(true)
+        Ok(config
+            .base
+            .remaps
+            .iter()
+            .map(|x| (x.original.clone(), x.remapped.clone()))
+            .collect())
     }
 }
 

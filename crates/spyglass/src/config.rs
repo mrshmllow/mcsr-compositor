@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
@@ -11,9 +12,8 @@ use wasmtime::{
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::config::spyglass::config::types::{
-    Binding, Diagnostic, DiagnosticTree, Initial, Severity,
-};
+use crate::config::spyglass::config::types::{Diagnostic, DiagnosticTree, Initial, Severity};
+use crate::xkb_state::Binding;
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
@@ -21,6 +21,7 @@ static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
 wasmtime::component::bindgen!({
     world: "backend",
     path: "../../wit",
+    additional_derives: [Eq, PartialEq],
 });
 
 pub struct ConfigEngine {
@@ -28,6 +29,8 @@ pub struct ConfigEngine {
     engine: ResourceAny,
     bindings: Backend,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
+
+    pub(crate) current_remaps: HashMap<Binding, Binding>,
 }
 
 struct ConfigEngineState {
@@ -47,20 +50,6 @@ impl WasiView for ConfigEngineState {
 impl spyglass::config::host::Host for ConfigEngineState {
     fn log(&mut self, msg: String) {
         info!("backend: {msg}");
-    }
-
-    fn deserialize_binding(
-        &mut self,
-        s: wasmtime::component::__internal::String,
-    ) -> Result<spyglass::config::host::Binding, wasmtime::component::__internal::String> {
-        Binding::deserialize_binding(&s)
-    }
-
-    fn serialize_binding(
-        &mut self,
-        b: spyglass::config::host::Binding,
-    ) -> wasmtime::component::__internal::String {
-        b.to_string()
     }
 }
 
@@ -256,33 +245,8 @@ impl ConfigEngine {
             bindings,
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
+            current_remaps: HashMap::new(),
         })
-    }
-
-    pub(crate) fn on_key_pressed(
-        &mut self,
-        binding: spyglass::config::types::Binding,
-    ) -> miette::Result<bool, SpyglassError> {
-        Ok(self
-            .bindings
-            .spyglass_config_plugin()
-            .engine()
-            .call_on_key_pressed(&mut self.store, self.engine, binding)?
-            .map_err(WitDiagnostic::new)
-            .map_err(Box::new)?)
-    }
-
-    pub(crate) fn on_key_released(
-        &mut self,
-        binding: spyglass::config::types::Binding,
-    ) -> miette::Result<bool, SpyglassError> {
-        Ok(self
-            .bindings
-            .spyglass_config_plugin()
-            .engine()
-            .call_on_key_released(&mut self.store, self.engine, binding)?
-            .map_err(WitDiagnostic::new)
-            .map_err(Box::new)?)
     }
 
     pub(crate) fn tick(&mut self) -> miette::Result<(), SpyglassError> {
@@ -303,5 +267,29 @@ impl ConfigEngine {
             .call_init(&mut self.store, self.engine)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?)
+    }
+
+    #[instrument(skip(self), ret)]
+    pub(crate) fn refresh_remap_table(&mut self) -> miette::Result<(), SpyglassError> {
+        let state = self.xkb_state.lock().unwrap();
+
+        self.current_remaps = self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_remap_table(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?
+            .into_iter()
+            .map(|(k, v)| {
+                state
+                    .deserialize_binding(&k)
+                    .and_then(|k| state.deserialize_binding(&v).map(|v| (k, v)))
+            })
+            .collect::<Result<HashMap<_, _>, _>>()?;
+
+        info!(bindings = ?self.current_remaps, "build remap table");
+
+        Ok(())
     }
 }

@@ -97,6 +97,10 @@ pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
     SmithayEglMakeCurrentError(#[from] smithay::backend::egl::MakeCurrentError),
+
+    #[error("failed to parse {string:?}: {error:?}")]
+    #[diagnostic()]
+    BindingParseError { string: String, error: String },
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert

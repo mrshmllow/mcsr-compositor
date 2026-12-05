@@ -8,7 +8,7 @@ use smithay::{
     utils::{Logical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
-use tracing::error;
+use tracing::{error, trace};
 use wayland_client::{
     EventQueue,
     protocol::{
@@ -171,28 +171,44 @@ impl App {
 
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
-            if let HostEvent::KeyboardKey { key, state, .. } = ev {
+            if let HostEvent::KeyboardKey {
+                key, state, time, ..
+            } = ev
+            {
                 let binding = {
                     let xkb = self.config.xkb_state.lock().unwrap();
 
                     xkb.event_binding(key)
                 };
 
-                if let Some(binding) = binding {
-                    let passthrough = match state {
-                        KeyState::Released => self.config.on_key_released(binding),
-                        KeyState::Pressed => self.config.on_key_pressed(binding),
-                        _ => Ok(true),
-                    }?;
+                if let Some(binding) = binding
+                    && let Some(remap) = self.config.current_remaps.get(&binding)
+                    && let Some(mods_depressed) = self
+                        .config
+                        .xkb_state
+                        .lock()
+                        .unwrap()
+                        .binding_mods_to_mask(remap)
+                {
+                    trace!(?binding, ?remap, ?mods_depressed, "applying remap");
 
-                    if passthrough {
-                        self.guest.handle(ev);
-                    }
-                } else {
-                    // binding could not be created, so, just pass it through
-                    self.guest.handle(ev);
+                    self.guest.handle(HostEvent::KeyboardModifiers {
+                        mods_depressed,
+                        mods_latched: 0,
+                        mods_locked: 0,
+                        group: 0,
+                    });
+
+                    self.guest.handle(HostEvent::KeyboardKey {
+                        key: remap.evdev_key,
+                        state,
+                        time,
+                    });
+
+                    continue;
                 }
 
+                self.guest.handle(ev);
                 continue;
             }
 
@@ -203,12 +219,11 @@ impl App {
                 HostEvent::PointerLocked => {
                     self.ui_active = false;
                 }
+                HostEvent::KeyboardKeymap(_) => {
+                    self.config.refresh_remap_table()?;
+                }
                 _ => {}
             }
-
-            // if self.ui_active {
-            //     imgui_input::feed(self.host.presenter.io_mut(), &ev);
-            // }
 
             self.guest.handle(ev);
         }
