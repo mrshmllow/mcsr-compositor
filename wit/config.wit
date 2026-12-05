@@ -80,6 +80,7 @@ interface plugin {
         tick: func() -> result<_, diagnostic-tree>;
 
         get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
+        get-resolution: func() -> option<tuple<u32, u32>>;
     }
 }
 

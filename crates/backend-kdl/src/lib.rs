@@ -141,6 +141,12 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .map(|x| (x.original.clone(), x.remapped.clone()))
             .collect())
     }
+
+    fn get_resolution(&self) -> ::core::option::Option<(u32, u32)> {
+        let config = self.config.borrow();
+
+        config.base.resolution.as_ref().map(|x| (x.0, x.1))
+    }
 }
 
 struct Component;

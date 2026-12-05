@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
+use smithay::utils::{Logical, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
 use wasmtime::component::{HasSelf, ResourceAny};
@@ -291,5 +292,17 @@ impl ConfigEngine {
         info!(bindings = ?self.current_remaps, "build remap table");
 
         Ok(())
+    }
+
+    #[expect(clippy::cast_possible_wrap)]
+    pub(crate) fn get_resolution(
+        &mut self,
+    ) -> miette::Result<Option<Size<i32, Logical>>, SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_resolution(&mut self.store, self.engine)?
+            .map(|(w, h)| Size::new(w as i32, h as i32)))
     }
 }

@@ -53,6 +53,7 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, instrument, trace, warn};
+use wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 use crate::compositor::{
     APP_ID,
@@ -274,7 +275,7 @@ impl Guest {
                     error!(?err, "failed to set keymap");
                 }
             }
-            HostEvent::KeyboardEnter { .. } 
+            HostEvent::KeyboardEnter { .. }
             |
             // todo: is this necessary?
             HostEvent::PointerLocked => {
@@ -514,6 +515,8 @@ impl Guest {
         }
     }
 
+    /// The game renders at a configured size which may or may not be the same as the host's size
+    #[expect(clippy::cast_possible_truncation)]
     #[instrument(skip_all)]
     pub(crate) fn render(&self, r: &mut GlowRenderer, target: &mut GlesTarget) {
         let Some(ref buffer) = self.buffer else {
@@ -521,14 +524,29 @@ impl Guest {
             return;
         };
 
-        let Some(size) = buffer_dimensions(buffer) else {
+        let Some(buffer_size) = buffer_dimensions(buffer) else {
             error!("buffer has no size");
             return;
         };
 
-        let damage = [Rectangle::<i32, Buffer>::from_size(size)];
-
         let target_size = target.size();
+        let (ow, oh, iw, ih) = (
+            i64::from(target_size.w),
+            i64::from(target_size.h),
+            i64::from(buffer_size.w),
+            i64::from(buffer_size.h),
+        );
+
+        let (w, h) = if ow * ih <= oh * iw {
+            // width-limited
+            (ow, (ih * ow + iw / 2) / iw)
+        } else {
+            // height-limited
+            ((iw * oh + ih / 2) / ih, oh)
+        };
+
+        let damage = [Rectangle::<i32, Buffer>::from_size(target_size)];
+
         let output = Size::<i32, Physical>::from((target_size.w, target_size.h));
 
         let Some(Ok(texture)) = r.import_buffer(buffer, None, &damage) else {
@@ -544,15 +562,18 @@ impl Guest {
             }
         };
 
-        let dst = Rectangle::<i32, Physical>::from_size(output);
-        let src = Rectangle::<i32, Buffer>::from_size(size).to_f64();
+        let dst = Rectangle::<i32, Physical>::new(
+            Point::new(((ow - w) / 2) as i32, ((oh - h) / 2) as i32),
+            Size::new(w as i32, h as i32),
+        );
+        let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
 
         if let Err(err) = Frame::render_texture_from_to(
             &mut frame,
             &texture,
             src,
             dst,
-            &[dst],
+            &[Rectangle::<i32, Physical>::from_size(dst.size)],
             &[],
             Transform::Normal,
             1.0,
@@ -599,6 +620,7 @@ impl Guest {
 
         top_level.with_pending_state(|state| {
             state.size = Some(size);
+            state.states.set(xdg_toplevel::State::Maximized);
         });
         top_level.send_configure();
     }

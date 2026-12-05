@@ -171,6 +171,11 @@ impl App {
 
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
+            if let HostEvent::Resize(_) = ev
+                && let Some(size_override) = self.config.get_resolution()? {
+                    self.guest.handle(HostEvent::Resize(size_override));
+                    continue;
+                }
             if let HostEvent::KeyboardKey {
                 key, state, time, ..
             } = ev

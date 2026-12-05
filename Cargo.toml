@@ -1,6 +1,11 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
-members = ["crates/backend-kdl", "crates/precompile-wasm", "crates/spyglass", "crates/wasm-config"]
+members = [
+  "crates/backend-kdl",
+  "crates/precompile-wasm",
+  "crates/spyglass",
+  "crates/wasm-config",
+]
 default-members = ["crates/spyglass"]
 resolver = "2"
 package.edition = "2024"

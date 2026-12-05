@@ -139,14 +139,14 @@ pub struct Mirror {
 }
 
 #[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
-pub struct Resolution(#[knus(argument)] i32, #[knus(argument)] i32);
+pub struct Resolution(#[knus(argument)] pub u32, #[knus(argument)] pub u32);
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Scene {
     #[knus(argument)]
     pub name: String,
 
-    #[knus(child, unwrap(child))]
+    #[knus(child)]
     pub resolution: Option<Resolution>,
 
     #[knus(child)]

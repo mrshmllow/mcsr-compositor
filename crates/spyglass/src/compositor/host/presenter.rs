@@ -174,13 +174,13 @@ impl HostPresenter {
 
     pub(crate) fn draw(
         &mut self,
-        size: Size<i32, Logical>,
+        host_size: Size<i32, Logical>,
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget),
     ) -> Result<(), SpyglassError> {
-        self.update_imgui_io(size.to_f64());
+        self.update_imgui_io(host_size.to_f64());
 
-        let size = size.to_physical(Scale::from(1));
+        let size = host_size.to_physical(Scale::from(1));
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
