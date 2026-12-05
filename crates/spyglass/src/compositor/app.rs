@@ -23,7 +23,7 @@ use crate::{
         guest::{Guest, ServerClient},
         host::{Host, OutputInfo},
     },
-    config::ConfigEngine,
+    config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
 };
 
@@ -191,6 +191,16 @@ impl App {
                     xkb.event_binding(key)
                 };
 
+                if let Some(ref binding) = binding
+                    && let Some(action_id) = self.config.action_ids.get(binding)
+                    && matches!(
+                        self.config.action_callback(*action_id)?,
+                        Disposition::Consume
+                    )
+                {
+                    continue;
+                }
+
                 if let Some(binding) = binding
                     && let Some(remap) = self.config.current_remaps.get(&binding)
                     && let Some(mods_depressed) = self
@@ -230,6 +240,7 @@ impl App {
                     self.ui_active = false;
                 }
                 HostEvent::KeyboardKeymap(_) => {
+                    self.config.refresh_waited_actions()?;
                     self.config.refresh_remap_table()?;
                 }
                 _ => {}

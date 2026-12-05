@@ -43,25 +43,25 @@ pub enum Anchor {
     BottomRight,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar)]
+#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone)]
 pub enum Gamestate {
     #[default]
     Always,
     InGame,
 }
 
-#[derive(Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Bind {
     #[knus(argument)]
     pub key: String,
 
     /// Only apply when game is in given state
-    #[knus(argument)]
+    #[knus(argument, default)]
     pub when: Gamestate,
 
     #[knus(argument)]
     pub toggle_scene: Option<String>,
-    #[knus(argument)]
+    #[knus(argument, default)]
     pub toggle_floating: bool,
 }
 

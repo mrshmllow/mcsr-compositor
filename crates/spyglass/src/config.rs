@@ -13,7 +13,9 @@ use wasmtime::{
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::config::spyglass::config::types::{Diagnostic, DiagnosticTree, Initial, Severity};
+use crate::config::spyglass::config::types::{
+    Diagnostic, DiagnosticTree, Disposition, Initial, Severity,
+};
 use crate::xkb_state::Binding;
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
@@ -32,6 +34,7 @@ pub struct ConfigEngine {
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
     pub(crate) current_remaps: HashMap<Binding, Binding>,
+    pub(crate) action_ids: HashMap<Binding, u32>,
 }
 
 struct ConfigEngineState {
@@ -247,6 +250,7 @@ impl ConfigEngine {
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
             current_remaps: HashMap::new(),
+            action_ids: HashMap::new(),
         })
     }
 
@@ -268,6 +272,39 @@ impl ConfigEngine {
             .call_init(&mut self.store, self.engine)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?)
+    }
+
+    pub(crate) fn action_callback(
+        &mut self,
+        id: u32,
+    ) -> miette::Result<Disposition, SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_action_callback(&mut self.store, self.engine, id)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?)
+    }
+
+    #[instrument(skip(self), ret)]
+    pub(crate) fn refresh_waited_actions(&mut self) -> miette::Result<(), SpyglassError> {
+        let state = self.xkb_state.lock().unwrap();
+
+        self.action_ids = self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_actions(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?
+            .into_iter()
+            .map(|x| state.deserialize_binding(&x.combo).map(|b| (b, x.id)))
+            .collect::<Result<HashMap<_, _>, _>>()?;
+
+        info!(bindings = ?self.current_remaps, "built waited actions");
+
+        Ok(())
     }
 
     #[instrument(skip(self), ret)]

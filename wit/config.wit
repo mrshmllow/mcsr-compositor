@@ -3,6 +3,15 @@ package spyglass:config@0.1.0;
 interface types {
     type binding-string = string;
 
+    type binding-id = u32;
+
+    enum disposition { consume, pass-through }
+
+    record binding {
+        id: binding-id,
+        combo: binding-string
+    }
+
     record remaps {
         binding: binding-string,
         remap: binding-string
@@ -72,6 +81,9 @@ interface plugin {
     use types.{diagnostic};
     use types.{label};
     use types.{severity};
+    use types.{binding};
+    use types.{binding-id};
+    use types.{disposition};
 
     resource engine {
         constructor() -> result<engine, diagnostic-tree>;
@@ -81,6 +93,9 @@ interface plugin {
 
         get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
         get-resolution: func() -> option<tuple<u32, u32>>;
+        get-actions: func() -> result<list<binding>, diagnostic-tree>;
+
+        action-callback: func(id: binding-id) -> result<disposition, diagnostic-tree>;
     }
 }
 

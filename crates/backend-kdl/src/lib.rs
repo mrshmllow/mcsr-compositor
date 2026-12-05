@@ -1,19 +1,21 @@
 #![feature(default_field_values)]
 #![feature(try_blocks)]
 // `wit_bindgen`'s generated code triggers this, see the `generate!` call below
-#![expect(clippy::same_length_and_capacity)]
 
 use crate::spyglass::config::host::log;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::default::Default;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
-use crate::schema::KdlConfig;
-use crate::spyglass::config::types::{Diagnostic, DiagnosticTree, Initial, Label, Severity};
+use crate::schema::{Bind, KdlConfig};
+use crate::spyglass::config::types::{
+    Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Label, Severity,
+};
 
 mod schema;
 
@@ -85,6 +87,8 @@ fn write_default_kdl() -> miette::Result<KdlConfig> {
 
 struct EngineImpl {
     config: RefCell<KdlConfig>,
+
+    action_callbacks: HashMap<BindingId, Bind>,
 }
 
 impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
@@ -104,12 +108,16 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             } else {
                 write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
             }
-        }?
-        .into();
+        }?;
 
         log(&format!("{config:?}"));
 
-        Ok(Self { config })
+        let actions = (0u32..).zip(config.base.binds.clone()).collect();
+
+        Ok(Self {
+            config: config.into(),
+            action_callbacks: actions,
+        })
     }
 
     fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
@@ -146,6 +154,31 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         let config = self.config.borrow();
 
         config.base.resolution.as_ref().map(|x| (x.0, x.1))
+    }
+
+    fn get_actions(&self) -> ::core::result::Result<_rt::Vec<Binding>, DiagnosticTree> {
+        Ok(self
+            .action_callbacks
+            .iter()
+            .map(|(id, bind)| Binding {
+                id: *id,
+                combo: bind.key.clone(),
+            })
+            .collect())
+    }
+
+    fn action_callback(
+        &self,
+        id: BindingId,
+    ) -> ::core::result::Result<Disposition, DiagnosticTree> {
+        let Some(bind) = self.action_callbacks.get(&id) else {
+            log(&format!("suspicious action_callback, id {id:?} not found?"));
+            return Ok(Disposition::PassThrough);
+        };
+
+        log(&format!("got action! {bind:?}, id {id:?}"));
+
+        Ok(Disposition::PassThrough)
     }
 }
 
