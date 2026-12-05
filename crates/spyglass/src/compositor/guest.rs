@@ -336,6 +336,7 @@ impl Guest {
                 time,
                 surface_x,
                 surface_y,
+                host_size
             } => {
                 if self.pointer_locked {
                     return;
@@ -343,7 +344,22 @@ impl Guest {
 
                 let serial = SERIAL_COUNTER.next_serial();
 
-                let location = Point::<f64, Logical>::new(surface_x, surface_y);
+                let location = if let Some(host_size) = host_size {
+                    let translated = Guest::translate_size(host_size, self.size).to_f64();
+                    let guest_size = self.size.to_f64();
+
+                    let u = (surface_x - translated.loc.x) * (guest_size.w / translated.size.w);
+                    let v = (surface_y - translated.loc.y) * (guest_size.h / translated.size.h);
+
+                    // outside of the guest, aka inside a letterboxing bar, so just ignore
+                    if !((0.0..guest_size.w).contains(&u)) || !((0.0..guest_size.h).contains(&v)) {
+                        return;
+                    }
+
+                    Point::<f64, Logical>::new(u, v)
+                } else {
+                    Point::<f64, Logical>::new(surface_x, surface_y)
+                };
 
                 self.pointer_handle.clone().motion(
                     self,
@@ -515,6 +531,33 @@ impl Guest {
         }
     }
 
+    /// Takes the host size and the guest's size, and centres the guest scaled to fit inside the
+    /// host
+    pub(crate) fn translate_size<T>(
+        host: Size<i32, T>,
+        guest: Size<i32, T>,
+    ) -> Rectangle<i32, Physical> {
+        let (ow, oh, iw, ih) = (
+            i64::from(host.w),
+            i64::from(host.h),
+            i64::from(guest.w),
+            i64::from(guest.h),
+        );
+
+        let (w, h) = if ow * ih <= oh * iw {
+            // width-limited
+            (ow, (ih * ow + iw / 2) / iw)
+        } else {
+            // height-limited
+            ((iw * oh + ih / 2) / ih, oh)
+        };
+
+        Rectangle::<i32, Physical>::new(
+            Point::new(((ow - w) / 2) as i32, ((oh - h) / 2) as i32),
+            Size::new(w as i32, h as i32),
+        )
+    }
+
     /// The game renders at a configured size which may or may not be the same as the host's size
     #[expect(clippy::cast_possible_truncation)]
     #[instrument(skip_all)]
@@ -530,21 +573,6 @@ impl Guest {
         };
 
         let target_size = target.size();
-        let (ow, oh, iw, ih) = (
-            i64::from(target_size.w),
-            i64::from(target_size.h),
-            i64::from(buffer_size.w),
-            i64::from(buffer_size.h),
-        );
-
-        let (w, h) = if ow * ih <= oh * iw {
-            // width-limited
-            (ow, (ih * ow + iw / 2) / iw)
-        } else {
-            // height-limited
-            ((iw * oh + ih / 2) / ih, oh)
-        };
-
         let damage = [Rectangle::<i32, Buffer>::from_size(target_size)];
 
         let output = Size::<i32, Physical>::from((target_size.w, target_size.h));
@@ -562,10 +590,7 @@ impl Guest {
             }
         };
 
-        let dst = Rectangle::<i32, Physical>::new(
-            Point::new(((ow - w) / 2) as i32, ((oh - h) / 2) as i32),
-            Size::new(w as i32, h as i32),
-        );
+        let dst = Guest::translate_size(target_size, buffer_size);
         let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
 
         if let Err(err) = Frame::render_texture_from_to(

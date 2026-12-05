@@ -745,6 +745,11 @@ impl Dispatch<WlPointer, ()> for Host {
                     time,
                     surface_x,
                     surface_y,
+                    host_size: if let Phase::Mapped { size } = state.window.phase {
+                        Some(size)
+                    } else {
+                        None
+                    },
                 });
             }
             wl_pointer::Event::Button {
